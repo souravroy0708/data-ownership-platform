@@ -9,6 +9,7 @@ import { useToast } from "@/components/Toast";
 import { ErrorAlert, Loading, Modal, PageHeader, Spin } from "@/components/ui";
 import { CATEGORY_ICON, bytes, date } from "@/lib/format";
 import { useCatalog } from "@/lib/queries";
+import { useSingleFlight } from "@/lib/useSingleFlight";
 
 type Fields = Record<string, FieldValue>;
 
@@ -40,7 +41,7 @@ function NewRecord({ categories }: { categories: CategorySpec[] }) {
   const toast = useToast();
   const spec = categories.find((c) => c.key === category)!;
   const create = useMutation({
-    mutationFn: async () => (await api.post<RecordOut>("/vault/records", { category, label, fields })).data,
+    mutationFn: async () => (await api.post<RecordOut>("/vault/records", { category, label: label.trim(), fields })).data,
     onSuccess: (r) => {
       qc.invalidateQueries({ queryKey: ["records"] });
       toast("Record saved and encrypted");
@@ -50,7 +51,7 @@ function NewRecord({ categories }: { categories: CategorySpec[] }) {
   return (
     <div className="container-xl" style={{ maxWidth: 820 }}>
       <PageHeader title="Add a record" subtitle="It is encrypted the moment you save it." />
-      <form className="card" onSubmit={(e: FormEvent) => { e.preventDefault(); create.mutate(); }}>
+      <form className="card" noValidate onSubmit={(e: FormEvent) => { e.preventDefault(); create.mutate(); }}>
         <div className="card-body p-4">
           <ErrorAlert error={create.error} />
           <span className="form-label d-block">Category</span>
@@ -58,7 +59,7 @@ function NewRecord({ categories }: { categories: CategorySpec[] }) {
             {categories.map((c) => (
               <div className="col-4" key={c.key}>
                 <label className={`role-option text-center d-block h-100 ${category === c.key ? "checked" : ""}`}>
-                  <input type="radio" className="visually-hidden" name="category" checked={category === c.key}
+                  <input type="radio" className="visually-hidden" name="category" aria-label={c.label} value={c.key} checked={category === c.key}
                     onChange={() => { setCategory(c.key); setFields({}); }} />
                   <i className={`bi ${CATEGORY_ICON[c.key]} fs-4 d-block mb-1 text-primary`} />
                   <span className="fw-semibold small">{c.label}</span>
@@ -105,8 +106,11 @@ function EditRecord({ record, spec, countries }: { record: RecordOut; spec: Cate
     mutationFn: async () => (await api.patch(`/vault/records/${record.id}`, { label, fields })).data,
     onSuccess: () => { refresh(); toast("Changes saved and re-encrypted"); },
   });
+  const maxMb = useCatalog().data?.max_upload_mb ?? 15;
   const upload = useMutation({
     mutationFn: async (file: File) => {
+      if (file.size > maxMb * 1024 * 1024) throw new Error(`“${file.name}” is ${bytes(file.size)}. Files can be up to ${maxMb} MB.`);
+      if (file.size === 0) throw new Error(`“${file.name}” is empty.`);
       const fd = new FormData();
       fd.append("file", file);
       return (await api.post(`/vault/records/${record.id}/files`, fd)).data;
@@ -135,7 +139,7 @@ function EditRecord({ record, spec, countries }: { record: RecordOut; spec: Cate
       />
       <div className="row g-4">
         <div className="col-lg-7 d-grid gap-4 align-content-start">
-          <form className="card" onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
+          <form className="card" noValidate onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
             <div className="card-header py-3 d-flex align-items-center gap-2">
               <i className="bi bi-shield-lock text-primary" /><strong>Private data</strong>
               <span className="text-secondary small ms-auto">Only you, and requesters you approve</span>
@@ -157,7 +161,7 @@ function EditRecord({ record, spec, countries }: { record: RecordOut; spec: Cate
           <div className="card">
             <div className="card-header py-3 d-flex align-items-center gap-2">
               <i className="bi bi-paperclip text-primary" /><strong>Files</strong>
-              <span className="text-secondary small ms-auto">PDF, images, TXT, CSV · encrypted at rest</span>
+              <span className="text-secondary small ms-auto">PDF, PNG, JPEG, WEBP, TXT, CSV · up to {maxMb} MB · encrypted</span>
             </div>
             <div className="card-body">
               <ErrorAlert error={upload.error ?? removeFile.error} />
@@ -167,7 +171,7 @@ function EditRecord({ record, spec, countries }: { record: RecordOut; spec: Cate
                   <li key={f.id} className="list-group-item px-0 d-flex align-items-center gap-2">
                     <i className="bi bi-file-earmark-lock fs-5 text-primary" />
                     <div className="flex-grow-1 min-w-0">
-                      <div className="text-truncate fw-medium">{f.name}</div>
+                      <div className="text-truncate fw-medium" title={f.name}>{f.name}</div>
                       <div className="small text-muted-2">{bytes(f.size_bytes)} · {date(f.created_at)}</div>
                     </div>
                     <button type="button" className="btn btn-sm btn-light border" onClick={() => setViewing(f)}>View</button>
@@ -206,7 +210,7 @@ function EditRecord({ record, spec, countries }: { record: RecordOut; spec: Cate
       <Modal show={confirmDelete} title="Delete record?" onClose={() => setConfirmDelete(false)}
         footer={<>
           <button className="btn btn-light" onClick={() => setConfirmDelete(false)}>Cancel</button>
-          <button className="btn btn-danger" disabled={del.isPending} onClick={() => del.mutate()}>{del.isPending && <Spin />}Delete permanently</button>
+          <button className="btn btn-danger" disabled={del.isPending} onClick={() => !del.isPending && del.mutate()}>{del.isPending && <Spin />}Delete permanently</button>
         </>}>
         This cannot be undone. Anyone with access loses it immediately.
       </Modal>
@@ -219,37 +223,53 @@ function SummaryEditor({ record, spec, countries, onChange }: {
 }) {
   const s: Summary | null = record.summary;
   const toast = useToast();
-  const [title, setTitle] = useState(s?.title ?? record.label);
+  const qc = useQueryClient();
+  const once = useSingleFlight();
+  const titles = spec.summary_titles;
+  // Titles come from a fixed list. The private record name is only used if it is on the list.
+  const initialTitle = s && titles.includes(s.title) ? s.title : !s && titles.includes(record.label) ? record.label : "";
+  const [title, setTitle] = useState(initialTitle);
   const [country, setCountry] = useState(s?.country ?? "UK");
   const [fields, setFields] = useState<Fields>(s?.fields ?? {});
   const [preview, setPreview] = useState<SummaryPreview | null>(null);
   const body = useMemo(() => ({ title, country, fields }), [title, country, fields]);
   const dirty = !s || s.title !== title || s.country !== country || JSON.stringify(s.fields) !== JSON.stringify(fields);
+  const missing = spec.summary_fields.filter((f) => f.required && (fields[f.key] === undefined || fields[f.key] === null || fields[f.key] === ""));
 
   useEffect(() => {
-    if (title.trim().length < 3) { setPreview(null); return; }
+    if (!title) { setPreview(null); return; }
     const t = window.setTimeout(async () => {
       try {
         setPreview((await api.post<SummaryPreview>(`/vault/records/${record.id}/summary/preview`, body)).data);
       } catch { /* shown on save */ }
-    }, 300);
+    }, 250);
     return () => window.clearTimeout(t);
   }, [body, record.id, title]);
 
+  // Show the new status at once from the server's answer, without waiting for a refetch.
+  const setSummary = (summary: Summary) =>
+    qc.setQueryData<RecordOut>(["record", record.id], (old) => (old ? { ...old, summary } : old));
+
   const saveAndPublish = useMutation({
     mutationFn: async (publish: boolean) => {
-      if (dirty) await api.put(`/vault/records/${record.id}/summary`, body);
-      if (publish) await api.post(`/vault/records/${record.id}/summary/publish`);
-      return publish;
+      let out: Summary | null = s;
+      if (dirty) out = (await api.put<Summary>(`/vault/records/${record.id}/summary`, body)).data;
+      if (publish) out = (await api.post<Summary>(`/vault/records/${record.id}/summary/publish`)).data;
+      return { publish, out };
     },
-    onSuccess: (published) => { onChange(); toast(published ? "Summary published. Requesters can now find it." : "Summary saved as draft"); },
+    onSuccess: ({ publish, out }) => {
+      if (out) setSummary(out);
+      onChange();
+      toast(publish ? "Summary published. Requesters can now find it." : "Summary saved as draft");
+    },
   });
   const unpublish = useMutation({
-    mutationFn: async () => api.post(`/vault/records/${record.id}/summary/unpublish`),
-    onSuccess: () => { onChange(); toast("Summary hidden from search", "info"); },
+    mutationFn: async () => (await api.post<Summary>(`/vault/records/${record.id}/summary/unpublish`)).data,
+    onSuccess: (out) => { setSummary(out); onChange(); toast("Summary hidden from search", "info"); },
   });
 
   const status = s?.status;
+  const blocked = saveAndPublish.isPending || status === "removed" || !title || missing.length > 0 || (preview ? !preview.ok : false);
   return (
     <div className="card">
       <div className="card-header py-3 d-flex align-items-center gap-2">
@@ -262,11 +282,17 @@ function SummaryEditor({ record, spec, countries, onChange }: {
       </div>
       <div className="card-body">
         {status === "removed" && <div className="alert alert-danger small">An administrator removed this summary: {s?.removed_reason}</div>}
+        {s && !titles.includes(s.title) && (
+          <div className="alert alert-info small">Titles are now chosen from a list so that no personal details can be typed in. Choose one to publish changes.</div>
+        )}
         <ErrorAlert error={saveAndPublish.error ?? unpublish.error} />
         <div className="mb-3">
-          <label className="form-label" htmlFor="stitle">Title</label>
-          <input id="stitle" className="form-control" maxLength={80} value={title} onChange={(e) => setTitle(e.target.value)} />
-          <div className="form-text">Describe what the data is. No names, contact details or exact amounts.</div>
+          <label className="form-label" htmlFor="stitle">Title <span className="text-danger">*</span></label>
+          <select id="stitle" className="form-select" value={title} onChange={(e) => setTitle(e.target.value)}>
+            <option value="">Choose what this data is…</option>
+            {titles.map((t) => <option key={t}>{t}</option>)}
+          </select>
+          <div className="form-text">Chosen from a list, so your name, contact details and exact amounts can never appear.</div>
         </div>
         <div className="mb-3">
           <label className="form-label" htmlFor="scountry">Country</label>
@@ -284,25 +310,26 @@ function SummaryEditor({ record, spec, countries, onChange }: {
 
         <div className="rounded-3 p-3 mb-3" style={{ background: "#f1f4fb" }}>
           <div className="small-caps mb-1">Preview: what requesters see</div>
-          <div className="fw-semibold">{preview?.text ?? s?.text ?? "…"}</div>
+          <div className="fw-semibold">{title ? (preview?.text ?? s?.text ?? "…") : "Choose a title to see the preview"}</div>
           <div className="small text-muted-2">Profile code only · Self-declared</div>
+          {missing.length > 0 && <div className="small text-secondary mt-2">Still to choose: {missing.map((f) => f.label.toLowerCase()).join(", ")}.</div>}
           {preview && !preview.ok && (
             <ul className="text-danger small mt-2 mb-0 ps-3">{preview.problems.map((p) => <li key={p}>{p}</li>)}</ul>
           )}
         </div>
 
         <div className="d-flex flex-wrap gap-2">
-          <button className="btn btn-primary" disabled={saveAndPublish.isPending || status === "removed" || (preview ? !preview.ok : false) || (status === "published" && !dirty)}
-            onClick={() => saveAndPublish.mutate(true)}>
+          <button className="btn btn-primary" disabled={blocked || (status === "published" && !dirty)}
+            onClick={() => once(() => saveAndPublish.mutateAsync(true))}>
             {saveAndPublish.isPending && <Spin />}
             {status === "published" ? "Publish changes" : "Approve & publish"}
           </button>
           {dirty && status !== "published" && (
-            <button className="btn btn-light border" disabled={saveAndPublish.isPending || (preview ? !preview.ok : false)}
-              onClick={() => saveAndPublish.mutate(false)}>Save draft</button>
+            <button className="btn btn-light border" disabled={blocked}
+              onClick={() => once(() => saveAndPublish.mutateAsync(false))}>Save draft</button>
           )}
           {status === "published" && (
-            <button className="btn btn-outline-secondary" disabled={unpublish.isPending} onClick={() => unpublish.mutate()}>Unpublish</button>
+            <button className="btn btn-outline-secondary" disabled={unpublish.isPending} onClick={() => once(() => unpublish.mutateAsync())}>Unpublish</button>
           )}
         </div>
       </div>

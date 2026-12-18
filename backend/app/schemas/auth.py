@@ -1,18 +1,23 @@
 from __future__ import annotations
 
 import uuid
+from typing import Annotated
 
-from pydantic import BaseModel, EmailStr, Field, model_validator
+from pydantic import BaseModel, EmailStr, Field, StringConstraints, model_validator
 
 from app.domain.catalog import Purpose
 from app.schemas.common import ORMModel
+
+# Whitespace is trimmed before length checks, so "     " is rejected as empty.
+DisplayName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=120)]
+Organisation = Annotated[str, StringConstraints(strip_whitespace=True, max_length=160)]
 
 
 class RegisterIn(BaseModel):
     email: EmailStr
     password: str = Field(min_length=10, max_length=128)
-    display_name: str = Field(min_length=2, max_length=120)
-    organisation: str | None = Field(default=None, max_length=160)
+    display_name: DisplayName
+    organisation: Organisation | None = None
     as_owner: bool = True
     as_requester: bool = False
 
@@ -41,8 +46,8 @@ class UserOut(ORMModel):
 
 
 class UserUpdate(BaseModel):
-    display_name: str | None = Field(default=None, min_length=2, max_length=120)
-    organisation: str | None = Field(default=None, max_length=160)
+    display_name: DisplayName | None = None
+    organisation: Organisation | None = None
     is_owner: bool | None = None
     is_requester: bool | None = None
 
@@ -64,7 +69,7 @@ class LimitsIn(BaseModel):
     @model_validator(mode="after")
     def _target_above_min(self) -> LimitsIn:
         if self.target_price is not None and self.target_price < self.min_price:
-            raise ValueError("Target price cannot be below the minimum price")
+            raise ValueError("Opening price cannot be below the minimum price")
         return self
 
 

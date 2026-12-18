@@ -6,6 +6,7 @@ import type { Grant } from "@/api/types";
 import { useToast } from "@/components/Toast";
 import { Empty, ErrorAlert, ExpiryBar, Loading, Modal, PageHeader, Spin } from "@/components/ui";
 import { date, daysLeft } from "@/lib/format";
+import { useSingleFlight } from "@/lib/useSingleFlight";
 
 export function useStopAccess() {
   const qc = useQueryClient();
@@ -51,6 +52,7 @@ export default function AccessPage() {
     queryFn: async () => (await api.get<Grant[]>("/access/current", { params: { active_only: !showAll } })).data,
   });
   const stop = useStopAccess();
+  const once = useSingleFlight();
   return (
     <div className="container-xl" style={{ maxWidth: 900 }}>
       <PageHeader title="Who has access now" subtitle="Access ends on its expiry date, or the moment you stop it."
@@ -71,7 +73,7 @@ export default function AccessPage() {
         footer={<>
           <button className="btn btn-light" onClick={() => setConfirm(null)}>Cancel</button>
           <button className="btn btn-danger" disabled={stop.isPending}
-            onClick={() => confirm && stop.mutate(confirm.id, { onSettled: () => setConfirm(null) })}>
+            onClick={() => confirm && once(() => stop.mutateAsync(confirm.id).finally(() => setConfirm(null)))}>
             {stop.isPending && <Spin />}Stop access now
           </button>
         </>}>

@@ -34,6 +34,7 @@ from app.schemas.market import (
 )
 from app.services.audit import Ev, log_event
 from app.services.negotiation.agent import run_agent
+from app.services.negotiation.guardrails import violations
 from app.services.negotiation.types import AgentDecision, Limits, NegotiationContext, Proposal, Turn, fmt, money
 
 DEFAULT_LIMITS = Limits(
@@ -228,7 +229,10 @@ async def post_message(db: AsyncSession, requester: User, req: AccessRequest, bo
     if req.status not in OPEN_STATUSES:
         raise ValidationFailed("This request is closed")
     if req.status == RequestStatus.awaiting_owner:
-        req.status = RequestStatus.negotiating  # reopened by the requester
+        # Agreed terms stay fixed while the owner reviews them; reopening is an explicit action.
+        raise ValidationFailed(
+            "You've accepted these terms and they're with the owner. Reopen the negotiation to change them."
+        )
     _say(req, MessageSender.requester, body.strip())
     await log_event(
         db,
@@ -254,7 +258,38 @@ async def accept_terms(db: AsyncSession, requester: User, req: AccessRequest) ->
     cur = _current(req)
     if cur is None:
         raise ValidationFailed("No terms have been proposed yet")
+    owner = await db.get(User, req.owner_id)
+    if req.terms_source != "owner" and owner is not None and violations(cur, limits_for(owner)):
+        # The owner tightened their limits after the agent proposed these terms (SOW acceptance 6):
+        # they can't be accepted; the agent proposes again under the current limits.
+        _say(req, MessageSender.system, "The owner's limits changed, so these terms can no longer be accepted.")
+        summary = await db.get(Summary, req.summary_id) if req.summary_id else None
+        await _agent_turn(db, req, owner, summary.text if summary else req.subject, message="", fresh=True)
+        if (now_terms := _current(req)) is not None and violations(now_terms, limits_for(owner)):
+            req.terms_price = req.terms_purpose = req.terms_days = req.terms_source = None
+        return req
     await _mark_ready(db, req, cur, actor=requester)
+    return req
+
+
+async def reopen(db: AsyncSession, requester: User, req: AccessRequest) -> AccessRequest:
+    """The requester takes back their acceptance to keep negotiating."""
+    if req.requester_id != requester.id:
+        raise Forbidden("Only the requester can reopen the negotiation")
+    if req.status != RequestStatus.awaiting_owner:
+        raise ValidationFailed("There is no accepted offer to reopen")
+    req.status = RequestStatus.negotiating
+    _say(req, MessageSender.system, "The requester reopened the negotiation.")
+    await log_event(
+        db,
+        owner_id=req.owner_id,
+        actor_id=requester.id,
+        actor_label=requester.requester_code,
+        event_type=Ev.REOPENED,
+        detail=f"{requester.requester_code} took back their acceptance for {req.subject} to keep negotiating",
+        request_id=req.id,
+        record_id=req.record_id,
+    )
     return req
 
 
@@ -282,7 +317,11 @@ async def withdraw(db: AsyncSession, requester: User, req: AccessRequest) -> Acc
 # --------------------------------------------------------------------------- agent
 
 
-async def _agent_turn(db: AsyncSession, req: AccessRequest, owner: User, summary_text: str, message: str) -> None:
+async def _agent_turn(
+    db: AsyncSession, req: AccessRequest, owner: User, summary_text: str, message: str, *, fresh: bool = False
+) -> None:
+    """One reply from the owner's agent. fresh=True ignores the terms on the table (used when they
+    no longer fit the owner's limits)."""
     ctx = NegotiationContext(
         summary_text=summary_text,
         scope_label=req.subject,
@@ -290,7 +329,7 @@ async def _agent_turn(db: AsyncSession, req: AccessRequest, owner: User, summary
         requested_purpose=req.purpose,
         requested_days=req.requested_days,
         offered_price=money(req.offered_price) if req.offered_price is not None else None,
-        current=_current(req),
+        current=None if fresh else _current(req),
         history=[Turn(m.sender, m.body) for m in (req.messages[:-1] if message else req.messages)],
         message=message,
     )
@@ -299,6 +338,7 @@ async def _agent_turn(db: AsyncSession, req: AccessRequest, owner: User, summary
     _say(req, MessageSender.agent, decision.reply, p.as_dict() if p else None)
     if p is not None:
         req.terms_price, req.terms_purpose, req.terms_days = p.price, p.purpose, p.days
+        req.terms_source = "agent"
         await log_event(
             db,
             owner_id=req.owner_id,
@@ -333,7 +373,8 @@ async def _mark_ready(
         actor_id=actor.id if actor else None,
         actor_label=code,
         event_type=Ev.TERMS_ACCEPTED,
-        detail=f"{code} accepted {terms.days} days at {fmt(terms.price, req.currency)}; waiting for your approval",
+        detail=f"{code} accepted {terms.days} days at {fmt(terms.price, req.currency)} for {req.subject}; "
+        "waiting for your approval",
         request_id=req.id,
         record_id=req.record_id,
         meta=terms.as_dict(),
@@ -357,6 +398,7 @@ async def owner_counter(db: AsyncSession, owner: User, req: AccessRequest, data:
     days = data.days or (cur.days if cur else req.requested_days)
     purpose = cur.purpose if cur else req.purpose
     req.terms_price, req.terms_days, req.terms_purpose = price, days, purpose
+    req.terms_source = "owner"
     req.status = RequestStatus.negotiating
     text = data.message.strip() if data.message else ""
     _say(
@@ -460,7 +502,7 @@ async def decline(db: AsyncSession, owner: User, req: AccessRequest, reason: str
 
 
 async def stop_grant(db: AsyncSession, owner: User, grant_id: uuid.UUID) -> AccessGrant:
-    grant = await db.get(AccessGrant, grant_id)
+    grant = await db.scalar(select(AccessGrant).where(AccessGrant.id == grant_id).with_for_update())
     if grant is None or grant.owner_id != owner.id:
         raise NotFound("Access not found")
     if grant.revoked_at is None:
@@ -550,6 +592,24 @@ def grant_out(g: AccessGrant, users: dict[uuid.UUID, User], ts: datetime | None 
     )
 
 
+def limit_warnings(req: AccessRequest, owner: User | None) -> list[str]:
+    """Tell the owner when terms on the table no longer fit their current limits."""
+    cur = _current(req)
+    if owner is None or cur is None or req.status not in OPEN_STATUSES:
+        return []
+    L = limits_for(owner)
+    out = []
+    if cur.price < L.min_price:
+        out.append(f"Below your current minimum price ({fmt(L.min_price, L.currency)}).")
+    if cur.purpose not in L.allowed_purposes:
+        out.append(f"{purpose_label(cur.purpose)} is no longer one of your allowed purposes.")
+    if cur.days > L.max_days:
+        out.append(f"Longer than your current maximum ({L.max_days} days).")
+    if out and req.terms_source == "owner":
+        out.append("You set these terms yourself in a counter-offer.")
+    return out
+
+
 def to_out(req: AccessRequest, users: dict[uuid.UUID, User], *, viewer: User, with_messages: bool) -> RequestOut:
     owner, requester = users.get(req.owner_id), users.get(req.requester_id)
     is_owner_view = viewer.id == req.owner_id
@@ -580,6 +640,7 @@ def to_out(req: AccessRequest, users: dict[uuid.UUID, User], *, viewer: User, wi
         can_accept_terms=(
             not is_owner_view and req.status == RequestStatus.negotiating and req.terms_price is not None
         ),
+        limit_warnings=limit_warnings(req, owner) if is_owner_view else [],
         messages=[
             MessageOut(id=m.id, sender=m.sender, body=m.body, proposal=m.proposal, created_at=m.created_at)
             for m in req.messages

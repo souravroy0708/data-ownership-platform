@@ -139,6 +139,8 @@ cd frontend && npm run typecheck && npm run build
 
 Tests use the server from `DATABASE_URL` with the database name `dop_test` (override with `TEST_DATABASE_URL`). The database user needs permission to create it, or create it once yourself.
 
+The suite has 54 tests: the acceptance criteria above, unit tests, and regression tests for every bug from the December 2026 E2E round (see [docs/QA_TRIAGE_2026-12-18.md](docs/QA_TRIAGE_2026-12-18.md)).
+
 GitHub Actions (`.github/workflows/ci.yml`) runs lint, migrations up/down/up, all tests, the frontend type-check and build, and both Docker image builds on every push and pull request.
 
 ### Troubleshooting
@@ -215,7 +217,7 @@ These are configuration choices, not code changes:
 
 | SOW item | Where to change it |
 |---|---|
-| Categories and fields for the first release | `backend/app/domain/catalog.py` |
+| Categories, fields and the public summary title lists | `backend/app/domain/catalog.py` |
 | Hosting country, key service hosting | Where you run Docker; `KEY_STORE=aws_kms` + `AWS_REGION`; S3 region |
 | Whether the platform itself may open data (section 7) | Phase 1 design: the operator holds the master key. "Not even the platform" needs client-side keys (separate design). |
 | First requesters (employers, lenders, researchers, AI companies) | Purposes in `catalog.py`, owners' allowed purposes |

@@ -14,7 +14,8 @@ from app.db.session import get_db
 from app.models.user import User
 
 bearer = HTTPBearer(auto_error=False)
-DB = Annotated[AsyncSession, Depends(get_db)]
+# scope="function": the commit finishes before the response is sent, so the next request always sees it.
+DB = Annotated[AsyncSession, Depends(get_db, scope="function")]
 
 
 async def current_user(db: DB, creds: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]) -> User:

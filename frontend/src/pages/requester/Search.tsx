@@ -7,6 +7,7 @@ import { useToast } from "@/components/Toast";
 import { Empty, ErrorAlert, Highlight, Modal, PageHeader, SkeletonList, Spin } from "@/components/ui";
 import { CATEGORY_ICON, cap } from "@/lib/format";
 import { useCatalog } from "@/lib/queries";
+import { useSingleFlight } from "@/lib/useSingleFlight";
 
 export default function Search() {
   const catalog = useCatalog();
@@ -70,7 +71,7 @@ export default function Search() {
             <div className="input-group">
               <span className="input-group-text bg-white d-none d-sm-flex"><i className="bi bi-search" /></span>
               <input className="form-control form-control-lg" placeholder="e.g. salary history software" value={q}
-                onChange={(e) => setQ(e.target.value)} aria-label="Search summaries" />
+                maxLength={200} onChange={(e) => setQ(e.target.value)} aria-label="Search summaries" />
             </div>
             <button className="btn btn-primary px-4">Search</button>
             <button type="button" className="btn btn-light border d-lg-none position-relative" aria-label="Filters" onClick={() => setShowFilters(true)}>
@@ -133,10 +134,21 @@ function RequestModal({ result, onClose }: { result: SearchResult; onClose: () =
   const catalog = useCatalog();
   const navigate = useNavigate();
   const toast = useToast();
-  const [form, setForm] = useState({ scope: "record", purpose: "research", requested_days: 30, offered_price: "", purpose_note: "" });
+  const [form, setForm] = useState({ scope: "record", purpose: "research", requested_days: "30", offered_price: "", purpose_note: "" });
+  const [touched, setTouched] = useState(false);
+  const once = useSingleFlight();
+  // Checked here first, with plain messages beside each field; the server checks again.
+  const daysNum = Number(form.requested_days);
+  const daysError = form.requested_days.trim() === "" ? "Enter the number of days."
+    : !Number.isInteger(daysNum) || daysNum < 1 ? "Enter at least 1 day."
+    : daysNum > 365 ? "Access can be at most 365 days." : "";
+  const offerNum = Number(form.offered_price);
+  const offerError = form.offered_price === "" ? "" : Number.isNaN(offerNum) ? "Enter an amount, or leave it empty."
+    : offerNum < 0 ? "Your offer can't be negative." : offerNum > 1_000_000 ? "Your offer can be at most 1,000,000." : "";
+  const submit = () => { setTouched(true); if (!daysError && !offerError) once(() => create.mutateAsync()); };
   const create = useMutation({
     mutationFn: async () => (await api.post<AccessRequest>("/requests", {
-      summary_id: result.summary_id, scope: form.scope, purpose: form.purpose, requested_days: form.requested_days,
+      summary_id: result.summary_id, scope: form.scope, purpose: form.purpose, requested_days: daysNum,
       offered_price: form.offered_price === "" ? null : Number(form.offered_price), purpose_note: form.purpose_note || null,
     })).data,
     onSuccess: (r) => { toast("Request sent. The owner's agent has replied."); navigate(`/requests/${r.id}`); },
@@ -144,7 +156,7 @@ function RequestModal({ result, onClose }: { result: SearchResult; onClose: () =
   return (
     <Modal show title="Request access" onClose={onClose}
       footer={<><button className="btn btn-light" onClick={onClose}>Cancel</button>
-        <button className="btn btn-primary" disabled={create.isPending} onClick={() => create.mutate()}>{create.isPending && <Spin />}Send request</button></>}>
+        <button className="btn btn-primary" disabled={create.isPending} onClick={submit}>{create.isPending && <Spin />}Send request</button></>}>
       <div className="rounded-3 p-3 mb-3" style={{ background: "#f1f4fb" }}>
         <div className="fw-semibold">{result.text}</div>
         <div className="small text-muted-2">Profile {result.profile_code} · {cap(result.category)} · Self-declared</div>
@@ -154,7 +166,7 @@ function RequestModal({ result, onClose }: { result: SearchResult; onClose: () =
       <div className="d-grid gap-2 mb-3">
         {[["record", "This record only"], ["category", `All ${result.category} records of this profile`], ["profile", "The full profile"]].map(([k, l]) => (
           <label key={k} className={`role-option d-flex gap-2 align-items-center py-2 ${form.scope === k ? "checked" : ""}`}>
-            <input type="radio" className="form-check-input m-0" name="scope" checked={form.scope === k} onChange={() => setForm({ ...form, scope: k })} />
+            <input type="radio" className="form-check-input m-0" name="scope" value={k} aria-label={l} checked={form.scope === k} onChange={() => setForm({ ...form, scope: k })} />
             <span className="small fw-medium">{l}</span>
           </label>
         ))}
@@ -168,13 +180,19 @@ function RequestModal({ result, onClose }: { result: SearchResult; onClose: () =
         </div>
         <div className="col-sm-3 col-6">
           <label className="form-label" htmlFor="rdays">Days</label>
-          <input id="rdays" type="number" min={1} max={365} className="form-control" value={form.requested_days}
-            onChange={(e) => setForm({ ...form, requested_days: Number(e.target.value) })} />
+          <input id="rdays" type="number" inputMode="numeric" min={1} max={365}
+            className={`form-control ${touched && daysError ? "is-invalid" : ""}`} value={form.requested_days}
+            aria-invalid={touched && !!daysError} aria-describedby="rdays-err"
+            onChange={(e) => setForm({ ...form, requested_days: e.target.value })} />
+          {touched && daysError && <div id="rdays-err" className="invalid-feedback">{daysError}</div>}
         </div>
         <div className="col-sm-3 col-6">
-          <label className="form-label" htmlFor="offer">Your offer</label>
-          <input id="offer" type="number" min={0} step="0.01" className="form-control" placeholder="£" value={form.offered_price}
+          <label className="form-label" htmlFor="offer">Your offer <span className="text-secondary fw-normal">(optional)</span></label>
+          <input id="offer" type="number" inputMode="decimal" min={0} step="0.01" placeholder="£"
+            className={`form-control ${touched && offerError ? "is-invalid" : ""}`} value={form.offered_price}
+            aria-invalid={touched && !!offerError} aria-describedby="offer-err"
             onChange={(e) => setForm({ ...form, offered_price: e.target.value })} />
+          {touched && offerError && <div id="offer-err" className="invalid-feedback">{offerError}</div>}
         </div>
         <div className="col-12">
           <label className="form-label" htmlFor="note">How you will use it <span className="text-secondary fw-normal">(optional)</span></label>

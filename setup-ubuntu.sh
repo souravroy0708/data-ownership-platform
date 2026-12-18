@@ -49,6 +49,11 @@ if grep -qE '^S3_ENDPOINT_URL=http://(localhost|minio):9000' .env; then
   ok "Updated .env to store encrypted files in a Docker volume (MinIO no longer needed)"
 fi
 $DOCKER rm -f dop-minio-1 >/dev/null 2>&1 || true
+# Older .env files pre-created admin@example.com with another password, clashing with the sample admin.
+if grep -qE '^BOOTSTRAP_ADMIN_EMAIL=admin@example\.com' .env; then
+  sed -i -E 's#^BOOTSTRAP_ADMIN_EMAIL=.*#BOOTSTRAP_ADMIN_EMAIL=#; s#^BOOTSTRAP_ADMIN_PASSWORD=.*#BOOTSTRAP_ADMIN_PASSWORD=#' .env
+  ok "Cleared the old bootstrap admin from .env (the sample data has admin@example.com)"
+fi
 
 # Free ports check (8080 site, 8000 API, 5432 database)
 LISTENING="$(ss -ltn 2>/dev/null | awk '{print $4}' || true)"

@@ -11,6 +11,7 @@ export const EVENT_ICON: Record<string, string> = {
   offer: "bi-chat-left-text",
   agent_proposal: "bi-robot",
   owner_counter: "bi-arrow-left-right",
+  reopened: "bi-arrow-repeat",
   terms_accepted: "bi-hand-thumbs-up",
   approved: "bi-check2-circle",
   declined: "bi-x-circle",
@@ -31,7 +32,7 @@ export const EVENT_ICON: Record<string, string> = {
 
 const FILTERS: [string, string][] = [
   ["", "Everything"],
-  ["request_created,offer,terms_accepted,withdrawn,expired", "Requests & offers"],
+  ["request_created,offer,terms_accepted,reopened,withdrawn,expired", "Requests & offers"],
   ["agent_proposal,owner_counter", "Agent & counters"],
   ["approved,declined,access_stopped", "Decisions"],
   ["record_viewed,file_viewed,access_denied", "Views"],
@@ -77,7 +78,7 @@ export function Timeline({ items, grouped = false, timeOnly = false }: { items: 
             <div>{e.detail}</div>
             <div className="small text-muted-2">
               {timeOnly ? new Date(e.created_at).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }) : relative(e.created_at)} · {e.actor_label}
-              {e.request_id && <> · <Link to={`/requests/${e.request_id}`}>request</Link></>}
+              {e.request_id && <> · <Link to={`/requests/${e.request_id}`} aria-label={`Open request: ${e.detail}`}>request</Link></>}
             </div>
           </div>
         </li>

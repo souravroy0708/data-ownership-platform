@@ -22,6 +22,8 @@ export interface TokenOut {
 export interface FieldSpec {
   key: string;
   label: string;
+  min?: number;
+  max?: number;
   type: "text" | "textarea" | "number" | "select";
   required?: boolean;
   options?: string[];
@@ -32,6 +34,7 @@ export interface CategorySpec {
   label: string;
   record_fields: FieldSpec[];
   summary_fields: FieldSpec[];
+  summary_titles: string[];
 }
 
 export interface Catalog {
@@ -39,6 +42,7 @@ export interface Catalog {
   purposes: { key: string; label: string }[];
   countries: string[];
   industries: string[];
+  max_upload_mb: number;
 }
 
 export type FieldValue = string | number | null;
@@ -181,6 +185,7 @@ export interface AccessRequest {
   decided_at: string | null;
   access_expires_at: string | null;
   can_accept_terms: boolean;
+  limit_warnings: string[];
   messages: Message[];
   grants: Grant[];
 }
@@ -196,6 +201,8 @@ export interface RecordView {
   self_declared: boolean;
   expires_at: string;
   watermark: string;
+  viewer_code: string;
+  viewed_at: string | null;
 }
 
 export interface Activity {

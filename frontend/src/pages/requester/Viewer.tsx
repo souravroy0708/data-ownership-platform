@@ -27,6 +27,9 @@ export default function Viewer() {
       </div>
     );
   const v = q.data;
+  // Watermark in the viewer's own time zone (the server sends the exact time).
+  const when = v.viewed_at ? new Date(v.viewed_at).toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", timeZoneName: "short" }) : "";
+  const watermark = v.viewer_code ? `Viewed by ${v.viewer_code} · ${when} · self-declared` : v.watermark;
   const spec = catalog.data?.categories.find((c) => c.key === v.category);
   const labelFor = (k: string) => spec?.record_fields.find((f) => f.key === k)?.label ?? cap(k);
 
@@ -38,7 +41,7 @@ export default function Viewer() {
         <i className="bi bi-exclamation-triangle mt-1" />
         <div>Self-declared by the owner and not verified. Use only for the agreed purpose and period. Every view is recorded in the owner's history.</div>
       </div>
-      <div className="card watermarked no-select" data-watermark={`${v.watermark}   `.repeat(8)} onContextMenu={(e) => e.preventDefault()}>
+      <div className="card watermarked no-select" data-watermark={`${watermark}   `.repeat(8)} onContextMenu={(e) => e.preventDefault()}>
         <div className="card-body p-4">
           <dl className="kv">
             {Object.entries(v.fields).map(([k, val]) => (
@@ -61,8 +64,8 @@ export default function Viewer() {
           )}
         </div>
       </div>
-      <p className="small text-muted-2 mt-2">{v.watermark}</p>
-      <FileViewer file={file} path={file ? `/access/records/${v.record_id}/files/${file.id}` : ""} watermark={v.watermark} onClose={() => setFile(null)} />
+      <p className="small text-muted-2 mt-2">{watermark}</p>
+      <FileViewer file={file} path={file ? `/access/records/${v.record_id}/files/${file.id}` : ""} watermark={watermark} onClose={() => setFile(null)} />
     </div>
   );
 }

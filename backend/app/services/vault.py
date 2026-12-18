@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import uuid
 from collections.abc import Iterable
 from datetime import UTC, datetime
@@ -20,7 +21,7 @@ from app.core.crypto import (
     unwrap_record_key,
 )
 from app.core.errors import NotFound, ValidationFailed
-from app.domain.catalog import RECORD_FIELDS, Category
+from app.domain.catalog import Category, current_year, record_field_spec
 from app.models.request import AccessGrant
 from app.models.user import User
 from app.models.vault import Record, RecordFile
@@ -40,36 +41,91 @@ ALLOWED_TYPES = {
 MAX_TEXT = 5000
 
 
+def content_matches(content_type: str, data: bytes) -> bool:
+    """Check the file's real contents (magic bytes), not just the name the browser sent."""
+    head = data[:16]
+    if content_type == "application/pdf":
+        return head.startswith(b"%PDF-")
+    if content_type == "image/png":
+        return head.startswith(b"\x89PNG\r\n\x1a\n")
+    if content_type == "image/jpeg":
+        return head.startswith(b"\xff\xd8\xff")
+    if content_type == "image/webp":
+        return head[:4] == b"RIFF" and head[8:12] == b"WEBP"
+    if content_type in ("text/plain", "text/csv"):
+        if b"\x00" in data[:65536] or head.startswith((b"MZ", b"\x7fELF", b"%PDF", b"PK\x03\x04")):
+            return False
+        try:
+            data[:65536].decode("utf-8")
+        except UnicodeDecodeError:
+            # a multi-byte character may be cut at the 64 KB boundary; retry trimming it
+            try:
+                data[:65533].decode("utf-8")
+            except UnicodeDecodeError:
+                return False
+        return True
+    return False
+
+
 def _aad(record_id: uuid.UUID) -> str:
     return f"record:{record_id}"
 
 
+_ENTRY = re.compile(r"^\s*(\d{4})\s*[:\-]\s*([0-9][0-9,]*(?:\.\d{1,2})?)\s*$")
+MAX_AMOUNT = 1_000_000_000_000  # 1 trillion in any currency: anything above is a typo
+
+
+def _check_entries(text: str) -> str | None:
+    """Financial entries: one "YEAR: AMOUNT" per line, non-negative, sensible years."""
+    lines = [ln for ln in text.splitlines() if ln.strip()]
+    if not lines:
+        return "Add at least one entry, e.g. 2023: 54,000"
+    this_year = current_year()
+    for n, line in enumerate(lines, 1):
+        m = _ENTRY.match(line)
+        if not m:
+            return f"Line {n}: write each entry as YEAR: AMOUNT, e.g. 2023: 54,000"
+        year, amount = int(m.group(1)), float(m.group(2).replace(",", ""))
+        if not 1950 <= year <= this_year + 1:
+            return f"Line {n}: the year must be between 1950 and {this_year + 1}"
+        if amount > MAX_AMOUNT:
+            return f"Line {n}: that amount is too large"
+    return None
+
+
 def validate_fields(category: str, fields: dict[str, Any]) -> dict[str, Any]:
-    spec = {f["key"]: f for f in RECORD_FIELDS[Category(category)]}
+    spec = record_field_spec(Category(category))
     clean: dict[str, Any] = {}
     for key, value in fields.items():
         if key not in spec:
             raise ValidationFailed(f"Unknown field '{key}' for category {category}")
         f = spec[key]
+        if isinstance(value, str):
+            value = value.strip()  # "   " is empty, not a value
         if value in (None, ""):
             continue
         if f["type"] == "number":
             try:
-                value = float(value)
-                value = int(value) if value.is_integer() else value
+                num = float(value)
             except (TypeError, ValueError):
-                raise ValidationFailed(f"'{f['label']}' must be a number")
+                raise ValidationFailed(f"{f['label']} must be a number")
+            lo, hi = f.get("min"), f.get("max")
+            if (lo is not None and num < lo) or (hi is not None and num > hi):
+                raise ValidationFailed(f"{f['label']} must be between {lo} and {hi}")
+            value = int(num) if num.is_integer() else num
         elif f["type"] == "select":
             if value not in f["options"]:
-                raise ValidationFailed(f"'{f['label']}' must be one of {', '.join(f['options'])}")
+                raise ValidationFailed(f"{f['label']} must be one of {', '.join(f['options'])}")
         else:
-            value = str(value).strip()
+            value = str(value)
             if len(value) > MAX_TEXT:
-                raise ValidationFailed(f"'{f['label']}' is too long")
+                raise ValidationFailed(f"{f['label']} can be at most {MAX_TEXT:,} characters")
+            if f.get("format") == "year_amount_lines" and (problem := _check_entries(value)):
+                raise ValidationFailed(problem)
         clean[key] = value
     missing = [f["label"] for f in spec.values() if f.get("required") and f["key"] not in clean]
     if missing:
-        raise ValidationFailed(f"Required: {', '.join(missing)}")
+        raise ValidationFailed(f"Please fill in: {', '.join(missing)}")
     return clean
 
 
@@ -220,6 +276,9 @@ async def add_file(
     s = get_settings()
     if content_type not in ALLOWED_TYPES:
         raise ValidationFailed("Allowed files: PDF, PNG, JPEG, WEBP, TXT, CSV")
+    if not content_matches(content_type, data):
+        kind = ALLOWED_TYPES[content_type].lstrip(".").upper()
+        raise ValidationFailed(f"This file isn't a valid {kind}. Its contents don't match its type.")
     if len(data) == 0:
         raise ValidationFailed("The file is empty")
     if len(data) > s.max_upload_mb * 1024 * 1024:

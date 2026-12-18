@@ -34,6 +34,7 @@ export default function Admin() {
 
 function Users() {
   const [q, setQ] = useState("");
+  const [target, setTarget] = useState<AdminUser | null>(null);
   const [page, setPage] = useState(1);
   const qc = useQueryClient();
   const toast = useToast();
@@ -44,7 +45,7 @@ function Users() {
   });
   const block = useMutation({
     mutationFn: async ({ id, blocked }: { id: string; blocked: boolean }) => (await api.post<AdminUser>(`/admin/users/${id}/block`, { blocked })).data,
-    onSuccess: (u) => { qc.invalidateQueries({ queryKey: ["admin"] }); toast(u.is_active ? `${u.email} unblocked` : `${u.email} blocked and signed out`, u.is_active ? "success" : "info"); },
+    onSuccess: (u) => { setTarget(null); qc.invalidateQueries({ queryKey: ["admin"] }); toast(u.is_active ? `${u.email} unblocked` : `${u.email} blocked and signed out`, u.is_active ? "success" : "info"); },
   });
   const pages = users.data ? Math.max(1, Math.ceil(users.data.total / users.data.page_size)) : 1;
   return (
@@ -61,17 +62,20 @@ function Users() {
                   <tr key={u.id}>
                     <td><div className="fw-semibold">{u.display_name}</div><div className="small text-muted-2">{u.email}</div></td>
                     <td className="small">{[u.is_owner && "Owner", u.is_requester && "Requester", u.is_admin && "Admin"].filter(Boolean).join(", ")}</td>
-                    <td className="small d-none d-md-table-cell">{u.owner_code} · {u.requester_code}</td>
+                    <td className="small d-none d-md-table-cell">{[u.is_owner && u.owner_code, u.is_requester && u.requester_code].filter(Boolean).join(" · ") || "—"}</td>
                     <td className="small d-none d-md-table-cell">{date(u.created_at)}</td>
                     <td>{u.is_active ? <span className="pill pill-success">Active</span> : <span className="pill pill-danger">Blocked</span>}</td>
                     <td className="text-end">
                       {!u.is_admin && (
                         <button className={`btn btn-sm ${u.is_active ? "btn-outline-danger" : "btn-outline-success"}`} disabled={block.isPending}
-                          onClick={() => block.mutate({ id: u.id, blocked: u.is_active })}>{u.is_active ? "Block" : "Unblock"}</button>
+                          onClick={() => (u.is_active ? setTarget(u) : block.mutate({ id: u.id, blocked: false }))}>{u.is_active ? "Block" : "Unblock"}</button>
                       )}
                     </td>
                   </tr>
                 ))}
+                {users.data?.items.length === 0 && (
+                  <tr><td colSpan={6} className="text-center text-secondary py-4">No users match “{q}”.</td></tr>
+                )}
               </tbody>
             </table>
           </div>
@@ -83,6 +87,16 @@ function Users() {
           </div>
         )}
       </div>
+      <Modal show={!!target} title="Block this user?" onClose={() => setTarget(null)}
+        footer={<>
+          <button className="btn btn-light" onClick={() => setTarget(null)}>Cancel</button>
+          <button className="btn btn-danger" disabled={block.isPending} onClick={() => target && !block.isPending && block.mutate({ id: target.id, blocked: true })}>
+            {block.isPending && <Spin />}Block and sign out
+          </button>
+        </>}>
+        <p className="mb-2"><strong>{target?.display_name}</strong> ({target?.email}) won't be able to sign in, and every open session ends now.</p>
+        <p className="small text-secondary mb-0">Their published summaries leave search while blocked. You can unblock them later.</p>
+      </Modal>
     </div>
   );
 }

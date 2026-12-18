@@ -90,6 +90,14 @@ async def accept_terms(request_id: uuid.UUID, user: Requester, db: DB) -> Reques
     return await req_svc.request_out(db, req, user)
 
 
+@router.post("/requests/{request_id}/reopen", response_model=RequestOut, tags=["requests"])
+async def reopen(request_id: uuid.UUID, user: Requester, db: DB) -> RequestOut:
+    req = await req_svc.get_for_party(db, user, request_id, lock=True)
+    await req_svc.reopen(db, user, req)
+    await db.flush()
+    return await req_svc.request_out(db, req, user)
+
+
 @router.post("/requests/{request_id}/withdraw", response_model=RequestOut, tags=["requests"])
 async def withdraw(request_id: uuid.UUID, user: Requester, db: DB) -> RequestOut:
     req = await req_svc.get_for_party(db, user, request_id, lock=True)

@@ -28,6 +28,7 @@ export function FieldInput({ spec, value, onChange, idPrefix = "f" }: {
       ) : (
         <input id={id} className="form-control" type={spec.type === "number" ? "number" : "text"}
           inputMode={spec.type === "number" ? "decimal" : undefined} required={spec.required} value={v}
+          min={spec.min} max={spec.max} maxLength={spec.type === "text" ? 5000 : undefined}
           onChange={(e) => onChange(spec.type === "number" ? (e.target.value === "" ? null : Number(e.target.value)) : e.target.value)} />
       )}
     </div>

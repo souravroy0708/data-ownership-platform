@@ -23,6 +23,10 @@ def set_llm_override(fn: LLMDecider | None) -> None:
 
 async def run_agent(ctx: NegotiationContext) -> AgentDecision:
     s = get_settings()
+    # Checked in code before any model sees the message: an amount in another currency is never
+    # negotiated as if it were in the owner's currency.
+    if ctx.message and (reply := rules.foreign_currency_reply(ctx.message, ctx.limits.currency)):
+        return AgentDecision(reply=reply, proposal=None, source="rules")
     decision: AgentDecision | None = None
     if s.ai_provider == "litellm" or _llm_override is not None:
         try:

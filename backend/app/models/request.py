@@ -61,6 +61,9 @@ class AccessRequest(UUIDPk, Timestamps, Base):
     terms_price: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
     terms_purpose: Mapped[str | None] = mapped_column(String(32))
     terms_days: Mapped[int | None] = mapped_column(Integer)
+    # Who put the current terms on the table. Agent terms must still fit the owner's limits when
+    # accepted; terms the owner set in a counter-offer are the owner's own choice.
+    terms_source: Mapped[str | None] = mapped_column(String(16))
     currency: Mapped[str] = mapped_column(String(3), default="GBP")
 
     status: Mapped[str] = mapped_column(String(20), default=RequestStatus.negotiating, index=True)

@@ -22,6 +22,7 @@ class Ev:
     OFFER = "offer"
     AGENT_PROPOSAL = "agent_proposal"
     OWNER_COUNTER = "owner_counter"
+    REOPENED = "reopened"
     TERMS_ACCEPTED = "terms_accepted"
     APPROVED = "approved"
     DECLINED = "declined"

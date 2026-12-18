@@ -32,7 +32,9 @@ async def search_summaries(
     if q and q.strip():
         tsq = func.websearch_to_tsquery("english", q.strip())
         # Full-text match, with a prefix fallback so partial words still find results.
-        stmt = stmt.where(or_(Summary.search_vector.op("@@")(tsq), Summary.text.ilike(f"%{q.strip()}%")))
+        # % and _ are literal characters here, not wildcards.
+        like = q.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        stmt = stmt.where(or_(Summary.search_vector.op("@@")(tsq), Summary.text.ilike(f"%{like}%", escape="\\")))
         rank = func.ts_rank_cd(Summary.search_vector, tsq)
     if category:
         stmt = stmt.where(Summary.category == category)

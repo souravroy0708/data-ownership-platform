@@ -2,22 +2,26 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
+from typing import Annotated
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 
 from app.domain.catalog import Category
 
 FieldValue = str | int | float | None
 
 
+Label = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
+
+
 class RecordIn(BaseModel):
     category: Category
-    label: str = Field(min_length=1, max_length=120)
+    label: Label
     fields: dict[str, FieldValue] = Field(default_factory=dict)
 
 
 class RecordUpdate(BaseModel):
-    label: str | None = Field(default=None, min_length=1, max_length=120)
+    label: Label | None = None
     fields: dict[str, FieldValue] | None = None
 
 
@@ -30,7 +34,7 @@ class FileOut(BaseModel):
 
 
 class SummaryIn(BaseModel):
-    title: str = Field(min_length=3, max_length=80)
+    title: str = Field(min_length=1, max_length=80)  # must be one of catalog.SUMMARY_TITLES
     country: str = Field(min_length=2, max_length=40)
     fields: dict[str, FieldValue] = Field(default_factory=dict)
 

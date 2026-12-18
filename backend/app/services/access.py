@@ -85,6 +85,8 @@ async def view_record(db: AsyncSession, requester: User, record_id: uuid.UUID) -
         files=[vault_svc.file_out(f, dek) for f in record.files],
         expires_at=grant.expires_at,
         watermark=f"Viewed by {requester.requester_code} · {datetime.now(UTC):%d %b %Y %H:%M} UTC · self-declared",
+        viewer_code=requester.requester_code,
+        viewed_at=datetime.now(UTC),
     )
 
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 from fastapi import APIRouter
 
 from app.api.deps import DB, CurrentUser, Owner
+from app.core.errors import ValidationFailed
 from app.domain.catalog import catalog_payload
 from app.models.user import OwnerLimits
 from app.schemas.auth import LimitsIn, LimitsOut, UserOut, UserUpdate
@@ -34,7 +35,7 @@ async def update_me(data: UserUpdate, user: CurrentUser) -> UserOut:
     if data.is_requester is not None:
         user.is_requester = data.is_requester
     if not (user.is_owner or user.is_requester or user.is_admin):
-        user.is_owner = True
+        raise ValidationFailed("Keep at least one role on: data owner or requester.")
     return UserOut.model_validate(user)
 
 

@@ -122,7 +122,7 @@ async def register(client, email, name, *, owner=True, requester=False, org=None
     return Actor(client, body["access_token"], body["user"])
 
 
-SECRET_SALARY = "2023: 61,250 at Contoso Payroll"
+SECRET_SALARY = "2023: 61,250\n2024: 63,900"
 
 
 async def make_record(

@@ -24,6 +24,7 @@ export default function Layout() {
   const [open, setOpen] = useState(false);
   const [menu, setMenu] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
+  const toggleRef = useRef<HTMLButtonElement>(null);
   const location = useLocation();
   const navigate = useNavigate();
 
@@ -34,8 +35,20 @@ export default function Layout() {
 
   useEffect(() => {
     const close = (e: MouseEvent) => menuRef.current && !menuRef.current.contains(e.target as Node) && setMenu(false);
+    const esc = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      setMenu(false);
+      setOpen((wasOpen) => {
+        if (wasOpen) toggleRef.current?.focus(); // return focus to the menu button
+        return false;
+      });
+    };
     document.addEventListener("mousedown", close);
-    return () => document.removeEventListener("mousedown", close);
+    document.addEventListener("keydown", esc);
+    return () => {
+      document.removeEventListener("mousedown", close);
+      document.removeEventListener("keydown", esc);
+    };
   }, []);
 
   const pending = useQuery({
@@ -67,6 +80,7 @@ export default function Layout() {
           </Link>
           {user && (
             <button
+              ref={toggleRef}
               className="navbar-toggler border-0"
               type="button"
               aria-label="Toggle navigation"

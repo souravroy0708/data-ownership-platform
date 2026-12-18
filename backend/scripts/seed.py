@@ -292,7 +292,7 @@ OWNERS = [
             (
                 "financial",
                 "Rent payment history",
-                {"entries": "36 monthly payments, all on time", "currency": "EUR", "employer": "Tenant record"},
+                {"entries": "2022: 14,400\n2023: 15,000\n2024: 15,600", "currency": "EUR", "employer": "Tenant record"},
                 "Rent payment history",
                 "France",
                 {"industry": "Other", "years": 3},

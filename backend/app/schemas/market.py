@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Any
+from typing import Annotated, Any
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, StringConstraints, model_validator
 
 from app.domain.catalog import Purpose
 from app.models.request import RequestScope
@@ -42,7 +42,7 @@ class RequestCreate(BaseModel):
 
 
 class MessageIn(BaseModel):
-    body: str = Field(min_length=1, max_length=2000)
+    body: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
 
 
 class MessageOut(BaseModel):
@@ -88,6 +88,7 @@ class RequestOut(BaseModel):
     decided_at: datetime | None
     access_expires_at: datetime | None
     can_accept_terms: bool
+    limit_warnings: list[str] = []  # owner view: terms that no longer fit the owner's current limits
     messages: list[MessageOut] = []
     grants: list[GrantOut] = []
 
@@ -109,6 +110,8 @@ class RecordView(BaseModel):
     self_declared: bool = True
     expires_at: datetime
     watermark: str
+    viewer_code: str = ""
+    viewed_at: datetime | None = None  # the browser shows this in the viewer's local time
 
 
 class ActivityOut(BaseModel):

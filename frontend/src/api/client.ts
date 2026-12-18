@@ -102,6 +102,8 @@ export function errorMessage(err: unknown): string {
         })
         .join(". ");
     }
+    if (err.response?.status === 413) return "That file is too large to upload.";
+    if (err.response?.status === 429) return "Too many attempts. Please wait a minute and try again.";
     if (err.code === "ECONNABORTED") return "The request timed out. Please try again.";
     if (!err.response) return "Cannot reach the server. Check your connection.";
     return `Request failed (${err.response.status})`;

@@ -91,7 +91,7 @@ export function Modal({
   }, [show, onClose]);
   if (!show) return null;
   return (
-    <div className="modal-backdrop-custom" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div className="modal modal-backdrop-custom" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className={`modal-dialog w-100 ${size ? `modal-${size}` : ""} my-4`} role="dialog" aria-modal="true">
         <div className="modal-content shadow-lg border-0">
           <div className="modal-header">

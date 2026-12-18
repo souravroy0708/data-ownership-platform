@@ -8,7 +8,7 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import ValidationFailed
-from app.domain.catalog import COUNTRIES, SUMMARY_FIELDS, Category
+from app.domain.catalog import COUNTRIES, SUMMARY_FIELDS, SUMMARY_TITLES, Category
 from app.models.user import User
 from app.models.vault import Record, Summary, SummaryStatus
 from app.schemas.vault import SummaryIn, SummaryOut, SummaryPreview
@@ -17,39 +17,43 @@ from app.services.privacy import find_problems
 
 
 def normalise(category: str, data: SummaryIn) -> tuple[dict[str, Any], list[str]]:
+    """Check a summary against the fixed fields for its category. Every value comes from a list
+    or is a bounded number, so no free text (names, contacts, amounts) can reach the public summary."""
     problems: list[str] = []
     spec = {f["key"]: f for f in SUMMARY_FIELDS[Category(category)]}
     clean: dict[str, Any] = {}
-    for key, value in data.fields.items():
+    if data.title not in SUMMARY_TITLES[category]:
+        problems.append("Choose a title from the list.")
+    if data.country not in COUNTRIES:
+        problems.append("Choose a country from the list.")
+    for key in data.fields:
         if key not in spec:
-            problems.append(f"Unknown summary field '{key}'")
-            continue
+            problems.append(f"Unknown summary field '{key}'.")
+    for key, f in spec.items():
+        value = data.fields.get(key)
+        if isinstance(value, str):
+            value = value.strip()
         if value in (None, ""):
+            if f.get("required"):
+                problems.append(
+                    f"Choose {f['label'].lower()}." if f["type"] == "select" else f"Enter {f['label'].lower()}."
+                )
             continue
-        f = spec[key]
         if f["type"] == "number":
             try:
-                n = int(float(value))
+                n = float(value)
             except (TypeError, ValueError):
-                problems.append(f"{f['label']} must be a whole number")
+                problems.append(f"{f['label']} must be a whole number.")
                 continue
-            if not 0 < n <= 60:
-                problems.append(f"{f['label']} must be between 1 and 60")
+            lo, hi = f.get("min", 1), f.get("max", 60)
+            if not n.is_integer() or not lo <= n <= hi:
+                problems.append(f"{f['label']} must be a whole number from {lo} to {hi}.")
                 continue
-            clean[key] = n
-        elif f["type"] == "select":
-            if value not in f["options"]:
-                problems.append(f"{f['label']} must be one of the listed options")
-                continue
-            clean[key] = value
+            clean[key] = int(n)
+        elif value not in f["options"]:
+            problems.append(f"Choose {f['label'].lower()} from the list.")
         else:
-            text = str(value).strip()
-            if len(text) > 40:
-                problems.append(f"{f['label']} must be 40 characters or fewer")
-                continue
-            clean[key] = text
-    if data.country not in COUNTRIES:
-        problems.append("Choose a country from the list")
+            clean[key] = value
     return clean, problems
 
 
@@ -88,8 +92,13 @@ async def save_draft(db: AsyncSession, owner: User, record: Record, data: Summar
         s = Summary(record_id=record.id, owner_id=owner.id, category=record.category)
         db.add(s)
         record.summary = s
+    else:
+        await db.refresh(s, with_for_update=True)
     if s.status == SummaryStatus.removed:
         raise ValidationFailed("An administrator removed this summary. Contact support to restore it.")
+    unchanged = (s.title, s.country, s.fields or {}) == (data.title.strip(), data.country, fields)
+    if unchanged and s.status == SummaryStatus.published:
+        return s  # a repeated save of the published version keeps it published
     s.title = data.title.strip()
     s.country = data.country
     s.industry = fields.get("industry")
@@ -103,6 +112,9 @@ async def save_draft(db: AsyncSession, owner: User, record: Record, data: Summar
 
 
 async def publish(db: AsyncSession, owner: User, s: Summary) -> Summary:
+    await db.refresh(s, with_for_update=True)  # serialise double clicks / parallel tabs
+    if s.status == SummaryStatus.published:
+        return s  # already public: nothing to do, no duplicate history entry
     if s.status == SummaryStatus.removed:
         raise ValidationFailed("An administrator removed this summary.")
     problems = find_problems(s.text, owner.display_name)

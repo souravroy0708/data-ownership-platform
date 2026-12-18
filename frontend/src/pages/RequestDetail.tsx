@@ -8,6 +8,7 @@ import { useToast } from "@/components/Toast";
 import { ErrorAlert, Loading, Modal, PageHeader, Spin, StatusPill } from "@/components/ui";
 import { date, daysLeft, money, relative } from "@/lib/format";
 import { purposeLabel, useCatalog } from "@/lib/queries";
+import { useSingleFlight } from "@/lib/useSingleFlight";
 import { GrantRow, useStopAccess } from "./owner/AccessPage";
 import { Timeline } from "./owner/History";
 
@@ -78,15 +79,26 @@ function Negotiation({ r }: { r: AccessRequest }) {
     mutationFn: async (body: string) => (await api.post<AccessRequest>(`/requests/${r.id}/messages`, { body })).data,
     onSuccess: (d) => { set(d); setText(""); },
   });
+  const once = useSingleFlight();
+  const [confirmWithdraw, setConfirmWithdraw] = useState(false);
   const accept = useMutation({
     mutationFn: async () => (await api.post<AccessRequest>(`/requests/${r.id}/accept`)).data,
-    onSuccess: (d) => { set(d); toast("Terms accepted. The owner makes the final decision."); },
+    onSuccess: (d) => {
+      set(d);
+      if (d.status === "awaiting_owner") toast("Terms accepted. The owner makes the final decision.");
+      else toast("The owner's limits changed, so those terms can't be accepted. See the agent's new reply.", "info");
+    },
+  });
+  const reopen = useMutation({
+    mutationFn: async () => (await api.post<AccessRequest>(`/requests/${r.id}/reopen`)).data,
+    onSuccess: (d) => { set(d); toast("Negotiation reopened. You can message the agent again.", "info"); },
   });
   const withdraw = useMutation({
     mutationFn: async () => (await api.post<AccessRequest>(`/requests/${r.id}/withdraw`)).data,
-    onSuccess: (d) => { set(d); toast("Request withdrawn", "info"); },
+    onSuccess: (d) => { set(d); setConfirmWithdraw(false); toast("Request withdrawn", "info"); },
   });
   const open = OPEN.includes(r.status);
+  const negotiating = r.status === "negotiating";
 
   return (
     <div className="container-xl">
@@ -101,22 +113,31 @@ function Negotiation({ r }: { r: AccessRequest }) {
                 {r.messages.map((m) => <Bubble key={m.id} m={m} mine="requester" />)}
                 {send.isPending && <div className="bubble agent"><div className="who">Owner's AI agent</div><span className="spinner-grow spinner-grow-sm" /> typing…</div>}
               </div>
-              <ErrorAlert error={send.error ?? accept.error ?? withdraw.error} className="mt-3" />
-              {open && !send.isPending && r.terms.price !== null && (
+              <ErrorAlert error={send.error ?? accept.error ?? reopen.error} className="mt-3" />
+              {negotiating && !send.isPending && r.terms.price !== null && (
                 <div className="d-flex flex-wrap gap-2 mt-3" aria-label="Quick replies">
                   {[
-                    `Could you do ${money(Math.round(r.terms.price * 0.9), r.currency)}?`,
+                    `Could you do ${money(Math.round(r.terms.price * 0.95), r.currency)}?`,
                     ...(r.terms.days && r.terms.days > 7 ? [`${Math.round(r.terms.days / 2)} days would be enough.`] : []),
                     "Is that your best price?",
                   ].map((q) => (
-                    <button key={q} type="button" className="btn btn-sm btn-light border rounded-pill" onClick={() => send.mutate(q)}>
+                    <button key={q} type="button" className="btn btn-sm btn-light border rounded-pill" onClick={() => once(() => send.mutateAsync(q))}>
                       {q}
                     </button>
                   ))}
                 </div>
               )}
-              {open && (
-                <form className="d-flex gap-2 mt-3" onSubmit={(e: FormEvent) => { e.preventDefault(); if (text.trim()) send.mutate(text.trim()); }}>
+              {r.status === "awaiting_owner" && (
+                <div className="alert alert-info d-flex flex-wrap align-items-center gap-2 mt-3 mb-0">
+                  <i className="bi bi-hourglass-split" />
+                  <span className="flex-grow-1">You accepted these terms. They stay fixed while the owner decides.</span>
+                  <button className="btn btn-sm btn-outline-primary" disabled={reopen.isPending} onClick={() => once(() => reopen.mutateAsync())}>
+                    Reopen negotiation
+                  </button>
+                </div>
+              )}
+              {negotiating && (
+                <form className="d-flex gap-2 mt-3" onSubmit={(e: FormEvent) => { e.preventDefault(); if (text.trim()) once(() => send.mutateAsync(text.trim())); }}>
                   <input className="form-control" placeholder="Write a message, e.g. “30 days at £45 works.”" value={text}
                     maxLength={2000} onChange={(e) => setText(e.target.value)} aria-label="Message" />
                   <button className="btn btn-primary px-4" disabled={send.isPending || !text.trim()}>Send</button>
@@ -130,12 +151,12 @@ function Negotiation({ r }: { r: AccessRequest }) {
             <TermsCard r={r}>
               <div className="d-grid gap-2 mt-3">
                 {r.can_accept_terms && (
-                  <button className="btn btn-primary" disabled={accept.isPending} onClick={() => accept.mutate()}>
+                  <button className="btn btn-primary" disabled={accept.isPending} onClick={() => once(() => accept.mutateAsync())}>
                     {accept.isPending && <Spin />}Accept terms
                   </button>
                 )}
                 {open && (
-                  <button className="btn btn-outline-secondary btn-sm" disabled={withdraw.isPending} onClick={() => withdraw.mutate()}>
+                  <button className="btn btn-outline-secondary btn-sm" onClick={() => setConfirmWithdraw(true)}>
                     Withdraw request
                   </button>
                 )}
@@ -162,6 +183,16 @@ function Negotiation({ r }: { r: AccessRequest }) {
           </div>
         </div>
       </div>
+      <Modal show={confirmWithdraw} title="Withdraw this request?" onClose={() => setConfirmWithdraw(false)}
+        footer={<>
+          <button className="btn btn-light" onClick={() => setConfirmWithdraw(false)}>Keep it</button>
+          <button className="btn btn-danger" disabled={withdraw.isPending} onClick={() => once(() => withdraw.mutateAsync())}>
+            {withdraw.isPending && <Spin />}Withdraw
+          </button>
+        </>}>
+        <ErrorAlert error={withdraw.error} />
+        The owner's agent will stop negotiating and this can't be undone. You can send a new request later.
+      </Modal>
     </div>
   );
 }
@@ -170,6 +201,7 @@ function Negotiation({ r }: { r: AccessRequest }) {
 
 function OwnerReview({ r }: { r: AccessRequest }) {
   const qc = useQueryClient();
+  const once = useSingleFlight();
   const toast = useToast();
   const catalog = useCatalog();
   const [declineOpen, setDeclineOpen] = useState(false);
@@ -219,10 +251,17 @@ function OwnerReview({ r }: { r: AccessRequest }) {
                 <div><dt>Agreed price</dt><dd>{money(r.terms.price, r.currency)} <span className="text-muted-2 fw-normal">(recorded only)</span></dd></div>
                 <div><dt>Status</dt><dd><StatusPill status={r.status} /></dd></div>
               </dl>
+              {r.limit_warnings.length > 0 && (
+                <div className="alert alert-warning small mt-3 mb-0">
+                  <div className="fw-semibold mb-1"><i className="bi bi-exclamation-triangle me-1" />These terms don't fit your current limits</div>
+                  <ul className="mb-0 ps-3">{r.limit_warnings.map((w) => <li key={w}>{w}</li>)}</ul>
+                  <div className="mt-1">You can still approve, decline, or send a counter-offer.</div>
+                </div>
+              )}
               <ErrorAlert error={approve.error ?? decline.error} className="mt-3" />
               {open && (
                 <div className="d-flex flex-wrap gap-2 mt-3">
-                  <button className="btn btn-primary" disabled={approve.isPending || r.terms.price === null} onClick={() => approve.mutate()}>
+                  <button className="btn btn-primary" disabled={approve.isPending || r.terms.price === null} onClick={() => once(() => approve.mutateAsync())}>
                     {approve.isPending && <Spin />}Approve access
                   </button>
                   <button className="btn btn-outline-primary" onClick={() => setDeclineOpen(true)}>Decline</button>
@@ -242,7 +281,7 @@ function OwnerReview({ r }: { r: AccessRequest }) {
             <h2 className="h5 mb-3">Who has access now</h2>
             <div className="card"><div className="card-body py-0">
               {r.grants.length === 0 ? <p className="text-secondary small py-3 mb-0">No access granted for this request.</p>
-                : r.grants.map((g) => <GrantRow key={g.id} g={g} onStop={(x) => stop.mutate(x.id, { onSuccess: () => qc.invalidateQueries({ queryKey: ["request", r.id] }) })} />)}
+                : r.grants.map((g) => <GrantRow key={g.id} g={g} onStop={(x) => once(() => stop.mutateAsync(x.id).then(() => qc.invalidateQueries({ queryKey: ["request", r.id] })))} />)}
             </div></div>
           </div>
           <div>
@@ -256,13 +295,13 @@ function OwnerReview({ r }: { r: AccessRequest }) {
 
       <Modal show={declineOpen} title="Decline this request?" onClose={() => setDeclineOpen(false)}
         footer={<><button className="btn btn-light" onClick={() => setDeclineOpen(false)}>Cancel</button>
-          <button className="btn btn-danger" disabled={decline.isPending} onClick={() => decline.mutate()}>{decline.isPending && <Spin />}Decline</button></>}>
+          <button className="btn btn-danger" disabled={decline.isPending} onClick={() => once(() => decline.mutateAsync())}>{decline.isPending && <Spin />}Decline</button></>}>
         <label className="form-label" htmlFor="reason">Reason (optional, shown to the requester)</label>
         <textarea id="reason" className="form-control" rows={3} maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} />
       </Modal>
       <Modal show={counterOpen} title="Make a counter-offer" onClose={() => setCounterOpen(false)}
         footer={<><button className="btn btn-light" onClick={() => setCounterOpen(false)}>Cancel</button>
-          <button className="btn btn-primary" disabled={sendCounter.isPending} onClick={() => sendCounter.mutate()}>{sendCounter.isPending && <Spin />}Send offer</button></>}>
+          <button className="btn btn-primary" disabled={sendCounter.isPending} onClick={() => once(() => sendCounter.mutateAsync())}>{sendCounter.isPending && <Spin />}Send offer</button></>}>
         <ErrorAlert error={sendCounter.error} />
         <div className="row g-3">
           <div className="col-6">
