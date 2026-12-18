@@ -94,38 +94,61 @@ def _check_entries(text: str) -> str | None:
 
 
 def validate_fields(category: str, fields: dict[str, Any]) -> dict[str, Any]:
+    """Check every field and report all problems at once, in form order."""
     spec = record_field_spec(Category(category))
+    unknown = [k for k in fields if k not in spec]
+    if unknown:
+        raise ValidationFailed(f"Unknown field '{unknown[0]}' for category {category}")
     clean: dict[str, Any] = {}
-    for key, value in fields.items():
-        if key not in spec:
-            raise ValidationFailed(f"Unknown field '{key}' for category {category}")
-        f = spec[key]
+    problems: list[str] = []
+    for key, f in spec.items():
+        value = fields.get(key)
         if isinstance(value, str):
             value = value.strip()  # "   " is empty, not a value
         if value in (None, ""):
+            if f.get("required"):
+                problems.append(f"Fill in {f['label'].split(' (')[0].lower()}.")
             continue
         if f["type"] == "number":
             try:
                 num = float(value)
             except (TypeError, ValueError):
-                raise ValidationFailed(f"{f['label']} must be a number")
+                problems.append(f"{f['label']} must be a number.")
+                continue
             lo, hi = f.get("min"), f.get("max")
             if (lo is not None and num < lo) or (hi is not None and num > hi):
-                raise ValidationFailed(f"{f['label']} must be between {lo} and {hi}")
+                problems.append(f"{f['label']} must be between {lo} and {hi}.")
+                continue
             value = int(num) if num.is_integer() else num
         elif f["type"] == "select":
             if value not in f["options"]:
-                raise ValidationFailed(f"{f['label']} must be one of {', '.join(f['options'])}")
+                problems.append(f"{f['label']} must be one of {', '.join(f['options'])}.")
+                continue
         else:
             value = str(value)
             if len(value) > MAX_TEXT:
-                raise ValidationFailed(f"{f['label']} can be at most {MAX_TEXT:,} characters")
+                problems.append(f"{f['label']} can be at most {MAX_TEXT:,} characters.")
+                continue
             if f.get("format") == "year_amount_lines" and (problem := _check_entries(value)):
-                raise ValidationFailed(problem)
+                problems.append(problem + ".")
+                continue
         clean[key] = value
-    missing = [f["label"] for f in spec.values() if f.get("required") and f["key"] not in clean]
-    if missing:
-        raise ValidationFailed(f"Please fill in: {', '.join(missing)}")
+    if problems:
+        raise ValidationFailed(" ".join(problems))
+    return clean
+
+
+def _validate_all(label: str | None, category: str, fields: dict[str, Any] | None) -> dict[str, Any]:
+    """Name and fields checked together, so the owner sees every problem in one message."""
+    problems = ["Enter name for this record."] if label is not None and not label.strip() else []
+    clean: dict[str, Any] = {}
+    if fields is not None:
+        try:
+            clean = validate_fields(category, fields)
+        except ValidationFailed as e:
+            problems.append(e.message)
+    if problems:
+        raise ValidationFailed(" ".join(problems))
     return clean
 
 
@@ -204,7 +227,7 @@ async def list_records(db: AsyncSession, owner: User) -> list[RecordListItem]:
 
 
 async def create_record(db: AsyncSession, owner: User, data: RecordIn) -> Record:
-    fields = validate_fields(data.category, data.fields)
+    fields = _validate_all(data.label, data.category, data.fields)
     record_id = uuid.uuid4()
     dek, wrapped = new_record_key(str(record_id))
     record = Record(
@@ -236,6 +259,7 @@ async def update_record(db: AsyncSession, owner: User, record: Record, data: Rec
     dek = record_key(record)
     current = decrypt_record(record, dek)
     if data.label is not None:
+        _validate_all(data.label, record.category, None)
         current["label"] = data.label.strip()
     if data.fields is not None:
         current["fields"] = validate_fields(record.category, data.fields)

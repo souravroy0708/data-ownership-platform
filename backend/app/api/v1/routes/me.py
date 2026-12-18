@@ -8,7 +8,7 @@ from app.domain.catalog import catalog_payload
 from app.models.user import OwnerLimits
 from app.schemas.auth import LimitsIn, LimitsOut, UserOut, UserUpdate
 from app.services.negotiation.types import money
-from app.services.requests import limits_for
+from app.services.requests import limits_for, reprice_after_limits_change
 
 router = APIRouter(tags=["profile"])
 
@@ -64,4 +64,5 @@ async def set_limits(data: LimitsIn, user: Owner, db: DB) -> LimitsOut:
     lim.max_days = data.max_days
     lim.currency = data.currency
     await db.flush()
+    await reprice_after_limits_change(db, user)
     return await get_limits(user)

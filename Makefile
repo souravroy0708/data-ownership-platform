@@ -47,6 +47,13 @@ dev-web: ## Run the website locally with hot reload on :5173
 test: ## Run backend tests (needs Postgres; creates dop_test)
 	cd backend && .venv/bin/pytest -q
 
+test-llm: ## Guardrail attacks against the REAL model via LiteLLM (run make up-ai first)
+	@set -a; . ./.env; set +a; cd backend && LIVE_LLM=1 LITELLM_BASE_URL=http://localhost:4000 \
+		LITELLM_API_KEY=$$LITELLM_MASTER_KEY .venv/bin/pytest -q tests/live -s
+
+inspect-at-rest: ## Acceptance 5 by hand: show what the DB and file storage hold (add words to search: W="61,250")
+	docker compose exec api python -m scripts.inspect_at_rest $(W)
+
 lint: ## Lint and type-check
 	cd backend && .venv/bin/ruff check . && .venv/bin/ruff format --check .
 	cd frontend && npm run typecheck

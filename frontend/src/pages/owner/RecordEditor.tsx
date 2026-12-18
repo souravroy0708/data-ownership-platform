@@ -9,7 +9,7 @@ import { useToast } from "@/components/Toast";
 import { ErrorAlert, Loading, Modal, PageHeader, Spin } from "@/components/ui";
 import { CATEGORY_ICON, bytes, date } from "@/lib/format";
 import { useCatalog } from "@/lib/queries";
-import { useSingleFlight } from "@/lib/useSingleFlight";
+import { newIdempotencyKey, useSingleFlight } from "@/lib/useSingleFlight";
 
 type Fields = Record<string, FieldValue>;
 
@@ -33,6 +33,8 @@ export default function RecordEditor() {
 }
 
 function NewRecord({ categories }: { categories: CategorySpec[] }) {
+  const once = useSingleFlight();
+  const idemKey = useRef(newIdempotencyKey());
   const [category, setCategory] = useState(categories[0].key);
   const [label, setLabel] = useState("");
   const [fields, setFields] = useState<Fields>({});
@@ -41,7 +43,10 @@ function NewRecord({ categories }: { categories: CategorySpec[] }) {
   const toast = useToast();
   const spec = categories.find((c) => c.key === category)!;
   const create = useMutation({
-    mutationFn: async () => (await api.post<RecordOut>("/vault/records", { category, label: label.trim(), fields })).data,
+    // One key per form: a double tap, laggy device or retry can never create a second record.
+    mutationFn: async () =>
+      (await api.post<RecordOut>("/vault/records", { category, label: label.trim(), fields },
+        { headers: { "Idempotency-Key": idemKey.current } })).data,
     onSuccess: (r) => {
       qc.invalidateQueries({ queryKey: ["records"] });
       toast("Record saved and encrypted");
@@ -51,7 +56,7 @@ function NewRecord({ categories }: { categories: CategorySpec[] }) {
   return (
     <div className="container-xl" style={{ maxWidth: 820 }}>
       <PageHeader title="Add a record" subtitle="It is encrypted the moment you save it." />
-      <form className="card" noValidate onSubmit={(e: FormEvent) => { e.preventDefault(); create.mutate(); }}>
+      <form className="card" noValidate onSubmit={(e: FormEvent) => { e.preventDefault(); once(() => create.mutateAsync()); }}>
         <div className="card-body p-4">
           <ErrorAlert error={create.error} />
           <span className="form-label d-block">Category</span>

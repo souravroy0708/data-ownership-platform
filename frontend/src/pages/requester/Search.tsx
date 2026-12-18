@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { keepPreviousData, useMutation, useQuery } from "@tanstack/react-query";
 import { api } from "@/api/client";
@@ -7,7 +7,7 @@ import { useToast } from "@/components/Toast";
 import { Empty, ErrorAlert, Highlight, Modal, PageHeader, SkeletonList, Spin } from "@/components/ui";
 import { CATEGORY_ICON, cap } from "@/lib/format";
 import { useCatalog } from "@/lib/queries";
-import { useSingleFlight } from "@/lib/useSingleFlight";
+import { newIdempotencyKey, useSingleFlight } from "@/lib/useSingleFlight";
 
 export default function Search() {
   const catalog = useCatalog();
@@ -137,6 +137,7 @@ function RequestModal({ result, onClose }: { result: SearchResult; onClose: () =
   const [form, setForm] = useState({ scope: "record", purpose: "research", requested_days: "30", offered_price: "", purpose_note: "" });
   const [touched, setTouched] = useState(false);
   const once = useSingleFlight();
+  const idemKey = useRef(newIdempotencyKey());
   // Checked here first, with plain messages beside each field; the server checks again.
   const daysNum = Number(form.requested_days);
   const daysError = form.requested_days.trim() === "" ? "Enter the number of days."
@@ -150,7 +151,7 @@ function RequestModal({ result, onClose }: { result: SearchResult; onClose: () =
     mutationFn: async () => (await api.post<AccessRequest>("/requests", {
       summary_id: result.summary_id, scope: form.scope, purpose: form.purpose, requested_days: daysNum,
       offered_price: form.offered_price === "" ? null : Number(form.offered_price), purpose_note: form.purpose_note || null,
-    })).data,
+    }, { headers: { "Idempotency-Key": idemKey.current } })).data,
     onSuccess: (r) => { toast("Request sent. The owner's agent has replied."); navigate(`/requests/${r.id}`); },
   });
   return (

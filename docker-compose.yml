@@ -81,6 +81,7 @@ services:
     profiles: ["ai"]
     restart: unless-stopped
     command: ["--config", "/app/config.yaml", "--port", "4000"]
+    ports: ["127.0.0.1:4000:4000"]   # so `make test-llm` can reach it from the host
     environment:
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:-sk-local-dev-change-me}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}

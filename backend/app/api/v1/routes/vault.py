@@ -3,7 +3,7 @@ from __future__ import annotations
 import uuid
 from urllib.parse import quote
 
-from fastapi import APIRouter, File, UploadFile
+from fastapi import APIRouter, File, Header, UploadFile
 from fastapi.responses import Response
 
 from app.api.deps import DB, Owner
@@ -20,6 +20,7 @@ from app.schemas.vault import (
     SummaryOut,
     SummaryPreview,
 )
+from app.services import idempotency as idem
 from app.services import summaries as summary_svc
 from app.services import vault as vault_svc
 
@@ -32,8 +33,16 @@ async def list_records(user: Owner, db: DB) -> list[RecordListItem]:
 
 
 @router.post("/records", response_model=RecordOut, status_code=201)
-async def create_record(data: RecordIn, user: Owner, db: DB) -> RecordOut:
+async def create_record(
+    data: RecordIn,
+    user: Owner,
+    db: DB,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+) -> RecordOut:
+    if (existing := await idem.claim(db, user, idempotency_key, "record")) is not None:
+        return await vault_svc.to_out(db, await vault_svc.get_owned_record(db, user, existing))
     record = await vault_svc.create_record(db, user, data)
+    await idem.remember(db, user, idempotency_key, record.id)
     return await vault_svc.to_out(db, record)
 
 

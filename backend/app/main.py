@@ -82,7 +82,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     task = None
     if s.environment != "test":
         task = asyncio.create_task(_expiry_loop(s.expiry_sweep_seconds))
-    log.info("started", extra={"extra_fields": {"env": s.environment, "ai": s.ai_provider}})
+    ai = {"ai": s.ai_provider}
+    if s.ai_provider == "litellm":
+        ai |= {"model": s.litellm_model, "gateway": s.litellm_base_url}
+    log.info("started", extra={"extra_fields": {"env": s.environment, **ai}})
     yield
     if task:
         task.cancel()
@@ -106,7 +109,7 @@ def create_app() -> FastAPI:
         allow_origins=s.cors_origins,
         allow_credentials=True,
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
-        allow_headers=["Authorization", "Content-Type", "X-Request-ID"],
+        allow_headers=["Authorization", "Content-Type", "X-Request-ID", "Idempotency-Key"],
     )
     app.add_middleware(RequestLogMiddleware)
     register_error_handlers(app)

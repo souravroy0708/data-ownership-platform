@@ -256,7 +256,7 @@ footer .wrap{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap}
       </div>
       <div class="stats">
         <div class="stat"><b>7/7</b><span>acceptance criteria covered by tests</span></div>
-        <div class="stat"><b>54</b><span>automated API tests</span></div>
+        <div class="stat"><b>61</b><span>automated API tests</span></div>
         <div class="stat"><b>AES-256</b><span>one key per record</span></div>
         <div class="stat"><b>1</b><span>command to run on Ubuntu</span></div>
       </div>
@@ -888,7 +888,7 @@ alembic upgrade head && python -m scripts.seed
 uvicorn app.main:app --reload --port 8000
 <span class="c"># new terminal</span>
 cd frontend && npm install && npm run dev   <span class="c"># http://localhost:5173</span>`,
-  "Tests": `cd backend && pytest -q        <span class="c"># 54 tests incl. all 7 acceptance criteria</span>
+  "Tests": `cd backend && pytest -q        <span class="c"># 61 tests incl. all 7 acceptance criteria</span>
 cd frontend && npm run typecheck && npm run build`,
 };
 let startK = Object.keys(START)[0];

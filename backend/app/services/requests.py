@@ -272,6 +272,37 @@ async def accept_terms(db: AsyncSession, requester: User, req: AccessRequest) ->
     return req
 
 
+async def reprice_after_limits_change(db: AsyncSession, owner: User) -> int:
+    """When the owner saves new limits, open negotiations whose agent terms no longer fit get a new
+    proposal at once, so requesters never keep seeing (or acting on) terms the owner has ruled out.
+    Requests already waiting for approval are left alone: the owner sees a warning there and decides."""
+    L = limits_for(owner)
+    reqs = (
+        await db.scalars(
+            select(AccessRequest)
+            .where(
+                AccessRequest.owner_id == owner.id,
+                AccessRequest.status == RequestStatus.negotiating,
+                AccessRequest.terms_source == "agent",
+            )
+            .limit(500)
+            .with_for_update(skip_locked=True)
+        )
+    ).all()
+    changed = 0
+    for req in reqs:
+        cur = _current(req)
+        if cur is None or not violations(cur, L):
+            continue
+        _say(req, MessageSender.system, "The owner updated their limits, so the agent has made a new proposal.")
+        summary = await db.get(Summary, req.summary_id) if req.summary_id else None
+        await _agent_turn(db, req, owner, summary.text if summary else req.subject, message="", fresh=True)
+        if (now_terms := _current(req)) is not None and violations(now_terms, L):
+            req.terms_price = req.terms_purpose = req.terms_days = req.terms_source = None
+        changed += 1
+    return changed
+
+
 async def reopen(db: AsyncSession, requester: User, req: AccessRequest) -> AccessRequest:
     """The requester takes back their acceptance to keep negotiating."""
     if req.requester_id != requester.id:
@@ -528,6 +559,11 @@ async def stop_grant(db: AsyncSession, owner: User, grant_id: uuid.UUID) -> Acce
 
 async def stop_request(db: AsyncSession, owner: User, req: AccessRequest) -> AccessRequest:
     _owner_check(owner, req)
+    if req.status == RequestStatus.revoked:
+        return req  # already stopped: a repeat is harmless
+    if req.status != RequestStatus.approved:
+        hint = " Decline it instead." if req.status in OPEN_STATUSES else ""
+        raise ValidationFailed(f"Access to this request was never approved, so there is nothing to stop.{hint}")
     await db.execute(
         update(AccessGrant)
         .where(AccessGrant.request_id == req.id, AccessGrant.revoked_at.is_(None))

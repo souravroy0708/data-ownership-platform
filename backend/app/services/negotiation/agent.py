@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import json
 import logging
+import time
 from collections.abc import Awaitable, Callable
+
+import httpx
 
 from app.core.config import get_settings
 from app.services.negotiation import guardrails, llm, rules
@@ -29,10 +33,16 @@ async def run_agent(ctx: NegotiationContext) -> AgentDecision:
         return AgentDecision(reply=reply, proposal=None, source="rules")
     decision: AgentDecision | None = None
     if s.ai_provider == "litellm" or _llm_override is not None:
+        started = time.perf_counter()
         try:
             decision = await (_llm_override or llm.decide)(ctx)
-        except Exception:  # noqa: BLE001 - any model failure falls back to rules
-            log.exception("LLM negotiation failed; using rules engine")
+            _log("llm_ok", started)
+        except Exception as exc:  # noqa: BLE001 - any model failure falls back to rules
+            # Never silent: a warning with the reason, and the decision is marked so the owner's
+            # history shows "rules_fallback" instead of "llm".
+            _log("llm_fallback", started, reason=fallback_reason(exc), level=logging.WARNING)
+            decision = rules.decide(ctx)
+            decision.source = "rules_fallback"
     if decision is None:
         decision = rules.decide(ctx)
 
@@ -49,3 +59,25 @@ async def run_agent(ctx: NegotiationContext) -> AgentDecision:
             decision.ready_for_owner = False
 
     return guardrails.enforce(decision, ctx.limits, fallback_purpose=ctx.requested_purpose, current=ctx.current)
+
+
+def fallback_reason(exc: Exception) -> str:
+    """A short, log-friendly reason for a model failure (no prompt or personal data)."""
+    if isinstance(exc, httpx.TimeoutException):
+        return "timeout"
+    if isinstance(exc, httpx.HTTPStatusError):
+        return f"http_{exc.response.status_code}"
+    if isinstance(exc, httpx.TransportError):
+        return "gateway_unreachable"
+    if isinstance(exc, json.JSONDecodeError | KeyError | ValueError | TypeError | IndexError):
+        return "unreadable_model_output"
+    return type(exc).__name__
+
+
+def _log(event: str, started: float, *, reason: str | None = None, level: int = logging.INFO) -> None:
+    s = get_settings()
+    fields = {"event": event, "model": s.litellm_model, "ms": round((time.perf_counter() - started) * 1000)}
+    if reason:
+        fields["reason"] = reason
+    msg = "LLM failed; negotiated with the rules engine instead" if event == "llm_fallback" else "LLM replied"
+    log.log(level, msg, extra={"extra_fields": fields})

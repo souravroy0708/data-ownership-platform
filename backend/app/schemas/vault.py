@@ -11,7 +11,8 @@ from app.domain.catalog import Category
 FieldValue = str | int | float | None
 
 
-Label = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
+# Emptiness is checked in the service together with the fields, so all problems are reported at once.
+Label = Annotated[str, StringConstraints(strip_whitespace=True, max_length=120)]
 
 
 class RecordIn(BaseModel):

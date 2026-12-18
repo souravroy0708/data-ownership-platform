@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from urllib.parse import quote
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Header, Query
 from fastapi.responses import Response
 from sqlalchemy import select
 
@@ -25,6 +25,7 @@ from app.schemas.market import (
     SearchResult,
 )
 from app.services import access as access_svc
+from app.services import idempotency as idem
 from app.services import requests as req_svc
 from app.services.search import search_summaries
 
@@ -63,9 +64,17 @@ async def search(
 
 
 @router.post("/requests", response_model=RequestOut, status_code=201, tags=["requests"])
-async def create_request(data: RequestCreate, user: Requester, db: DB) -> RequestOut:
+async def create_request(
+    data: RequestCreate,
+    user: Requester,
+    db: DB,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+) -> RequestOut:
+    if (existing := await idem.claim(db, user, idempotency_key, "request")) is not None:
+        return await req_svc.request_out(db, await req_svc.get_for_party(db, user, existing), user)
     req = await req_svc.create_request(db, user, data)
     await db.flush()
+    await idem.remember(db, user, idempotency_key, req.id)
     return await req_svc.request_out(db, req, user)
 
 

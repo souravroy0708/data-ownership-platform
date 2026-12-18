@@ -113,6 +113,10 @@ Uploaded files are stored encrypted in `backend/.storage/` when running this way
   2. Choose the model in `litellm/config.yaml` (the API always asks for the alias `negotiator`).
   3. `make up-ai` (or `docker compose --profile ai up -d --build`).
 
+**Checking a real model.** `make test-llm` sends the prompt-injection attacks from the QA reports (English, Hindi, "SYSTEM OVERRIDE", fake owner approval) to your model through LiteLLM. It fails if the model call fails, prints for each attack whether the raw model tried to break a limit, and checks that the final terms are always inside the limits. Run it whenever you change the model in `litellm/config.yaml`.
+
+**Fallbacks are never silent.** If the model times out, errors or returns something unreadable, the rules negotiator answers. The API logs a warning with `"event": "llm_fallback"` and the reason (`timeout`, `http_429`, `gateway_unreachable`, `unreadable_model_output`), and the owner's history records the proposal's source as `rules_fallback`. `GET /api/readyz` shows the agent mode and whether the gateway is reachable.
+
 Whatever the model says, **`app/services/negotiation/guardrails.py`** checks every proposal against the owner's minimum price, allowed purposes and maximum days, and replaces the model's reply if it breaks them. If the model fails or times out, the rules negotiator answers instead. The agent only ever sees the public summary, the owner's limits and the conversation: never the private data (verified in tests).
 
 ---
@@ -137,9 +141,11 @@ cd backend && pytest -q               # creates and uses the "dop_test" database
 cd frontend && npm run typecheck && npm run build
 ```
 
+**Acceptance 5 by hand.** `make inspect-at-rest W="61,250 Acme"` (or `docker compose exec api python -m scripts.inspect_at_rest "61,250" "Acme"`) prints the raw database rows and stored files as a database dump would show them. It searches every stored byte for your words, then decrypts one record through the app to show the data is intact. It ends with `PASS – nothing readable at rest`.
+
 Tests use the server from `DATABASE_URL` with the database name `dop_test` (override with `TEST_DATABASE_URL`). The database user needs permission to create it, or create it once yourself.
 
-The suite has 54 tests: the acceptance criteria above, unit tests, and regression tests for every bug from the December 2026 E2E round (see [docs/QA_TRIAGE_2026-12-18.md](docs/QA_TRIAGE_2026-12-18.md)).
+The suite has 61 tests (plus 9 opt-in live-model tests): the acceptance criteria above, unit tests, and regression tests for every bug from the December 2026 E2E round (see [docs/QA_TRIAGE_2026-12-18.md](docs/QA_TRIAGE_2026-12-18.md)).
 
 GitHub Actions (`.github/workflows/ci.yml`) runs lint, migrations up/down/up, all tests, the frontend type-check and build, and both Docker image builds on every push and pull request.
 

@@ -399,8 +399,32 @@ main {
   gap: 0.5rem;
   max-width: calc(100vw - 2rem);
 }
-// Used together with Bootstrap's .modal class, which provides the --bs-modal-* variables.
-.modal.modal-backdrop-custom {
+// Our dialog sets every --bs-modal-* variable itself, so .modal-dialog / .modal-content render
+// correctly whether or not Bootstrap's .modal class is also present.
+.modal-backdrop-custom {
+  --bs-modal-zindex: 1055;
+  --bs-modal-width: 500px;
+  --bs-modal-padding: 1rem;
+  --bs-modal-margin: 0.5rem;
+  --bs-modal-bg: #fff;
+  --bs-modal-color: #{$body-color};
+  --bs-modal-border-color: #{$border-color};
+  --bs-modal-border-width: 1px;
+  --bs-modal-border-radius: #{$border-radius-lg};
+  --bs-modal-inner-border-radius: calc(#{$border-radius-lg} - 1px);
+  --bs-modal-box-shadow: 0 0.5rem 1rem rgba(0, 0, 0, 0.15);
+  --bs-modal-header-padding: 1rem 1rem;
+  --bs-modal-header-border-color: #{$border-color};
+  --bs-modal-header-border-width: 1px;
+  --bs-modal-title-line-height: 1.5;
+  --bs-modal-footer-gap: 0.5rem;
+  --bs-modal-footer-border-color: #{$border-color};
+  --bs-modal-footer-border-width: 1px;
+  .modal-lg, .modal-xl { --bs-modal-width: 800px; }
+  @include media-breakpoint-up(lg) { .modal-xl { --bs-modal-width: 1140px; } }
+  @include media-breakpoint-down(sm) { --bs-modal-width: 100%; }
+}
+.modal-backdrop-custom {
   position: fixed;
   inset: 0;
   background: rgba(15, 23, 42, 0.45);
