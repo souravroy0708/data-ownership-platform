@@ -38,7 +38,7 @@ Then set `WEB_PORT=127.0.0.1:8080` style binding (or a firewall) so only Caddy i
 ```bash
 # Database (daily cron)
 docker compose exec -T db pg_dump -U dop -Fc dop > backup-$(date +%F).dump
-# Files: copy the minio-data volume or enable bucket replication
+# Files: back up the vault-data volume (or, with S3, enable bucket versioning/replication)
 ```
 
 **Back up `MASTER_KEY_B64` separately** (password manager or secret manager). Database backups are useless without it, and anyone with both can read the data, so never store them together.
@@ -50,7 +50,7 @@ Run the same two images (`backend/`, `frontend/`) on a container platform and re
 | Local | Production |
 |---|---|
 | `db` container | Managed PostgreSQL 16 (RDS / Cloud SQL / Azure Flexible Server), automatic backups, PITR |
-| `minio` container | S3 / GCS (S3 interop) / Azure Blob via S3 gateway, in the client's country; leave `S3_ENDPOINT_URL` empty for AWS |
+| `vault-data` volume | `STORAGE_BACKEND=s3`: AWS S3, GCS (S3 interop) or another S3-compatible store in the client's country; leave `S3_ENDPOINT_URL` empty for AWS |
 | `MASTER_KEY_B64` | `KEY_STORE=aws_kms`, `AWS_KMS_KEY_ID=<key arn>`, IAM role with `kms:Encrypt` / `kms:Decrypt` only |
 | `.env` file | Secret manager injected as environment variables |
 | `migrate` service | One-off job / init task per release, before rolling the API |

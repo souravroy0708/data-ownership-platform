@@ -1,5 +1,6 @@
 # Local / single-host deployment. For production, run the same images on a container
 # platform with managed Postgres, S3 and KMS (see docs/DEPLOYMENT.md).
+# Only public, maintained base images are used: postgres, python, node, nginx (+ litellm optional).
 name: dop
 
 x-api-env: &api-env
@@ -12,12 +13,14 @@ x-api-env: &api-env
   MASTER_KEY_ID: ${MASTER_KEY_ID:-local-v1}
   AWS_KMS_KEY_ID: ${AWS_KMS_KEY_ID:-}
   AWS_REGION: ${AWS_REGION:-eu-west-2}
-  STORAGE_BACKEND: ${STORAGE_BACKEND:-s3}
-  S3_ENDPOINT_URL: http://minio:9000
+  # Encrypted file blobs: a Docker volume by default; set STORAGE_BACKEND=s3 for S3 / S3-compatible storage.
+  STORAGE_BACKEND: ${STORAGE_BACKEND:-local}
+  LOCAL_STORAGE_PATH: /data/vault
+  S3_ENDPOINT_URL: ${S3_ENDPOINT_URL:-}
   S3_BUCKET: ${S3_BUCKET:-dop-vault}
-  S3_ACCESS_KEY: ${S3_ACCESS_KEY:-dopminio}
-  S3_SECRET_KEY: ${S3_SECRET_KEY:-dopminio-secret-123}
-  S3_REGION: ${S3_REGION:-us-east-1}
+  S3_ACCESS_KEY: ${S3_ACCESS_KEY:-}
+  S3_SECRET_KEY: ${S3_SECRET_KEY:-}
+  S3_REGION: ${S3_REGION:-eu-west-2}
   AI_PROVIDER: ${AI_PROVIDER:-rules}
   LITELLM_BASE_URL: http://litellm:4000
   LITELLM_API_KEY: ${LITELLM_MASTER_KEY:-sk-local-dev-change-me}
@@ -44,21 +47,6 @@ services:
       timeout: 3s
       retries: 20
 
-  minio:
-    image: minio/minio:latest
-    restart: unless-stopped
-    command: server /data --console-address ":9001"
-    environment:
-      MINIO_ROOT_USER: ${S3_ACCESS_KEY:-dopminio}
-      MINIO_ROOT_PASSWORD: ${S3_SECRET_KEY:-dopminio-secret-123}
-    volumes: [minio-data:/data]
-    ports: ["127.0.0.1:9000:9000", "127.0.0.1:9001:9001"]   # S3 API + console (blobs are encrypted)
-    healthcheck:
-      test: ["CMD", "mc", "ready", "local"]
-      interval: 5s
-      timeout: 3s
-      retries: 20
-
   migrate:
     build: ./backend
     image: dop-api:latest
@@ -75,8 +63,8 @@ services:
     environment: *api-env
     depends_on:
       db: { condition: service_healthy }
-      minio: { condition: service_healthy }
       migrate: { condition: service_completed_successfully }
+    volumes: [vault-data:/data/vault]
     ports: ["127.0.0.1:8000:8000"]
 
   web:
@@ -107,8 +95,8 @@ services:
     environment: *api-env
     depends_on:
       migrate: { condition: service_completed_successfully }
-      minio: { condition: service_healthy }
+    volumes: [vault-data:/data/vault]
 
 volumes:
   db-data:
-  minio-data:
+  vault-data:   # encrypted files (ciphertext only)

@@ -28,8 +28,8 @@ logs: ## Follow API logs
 	docker compose logs -f api
 
 # ---- Local development without Docker for the app (Postgres still needed) ----
-dev-db: ## Start only Postgres + MinIO in Docker for local development
-	docker compose up -d db minio
+dev-db: ## Start only Postgres in Docker for local development
+	docker compose up -d db
 
 install: ## Install backend and frontend dependencies locally
 	cd backend && python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt

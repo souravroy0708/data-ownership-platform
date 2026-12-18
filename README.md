@@ -11,9 +11,9 @@ Built to the *Data Ownership Platform: Phase 1 Scope of Work (draft v0.2)*. No p
 | Database and search | PostgreSQL 16 with built-in full-text search (GIN index) |
 | Encryption | AES-256-GCM, one key per record, each record key wrapped by a master key |
 | Key store | Local master key (dev) or AWS KMS (prod), behind one interface |
-| File storage | S3-compatible (MinIO locally, any cloud in production), files encrypted before upload |
+| File storage | Encrypted files on a Docker volume locally; S3 or any S3-compatible store in production. Files are encrypted before they are written |
 | AI agent | Any LLM through a LiteLLM gateway, with a built-in rules negotiator as default and fallback |
-| Hosting | Docker containers: `api`, `web` (nginx), `db`, `minio`, optional `litellm` |
+| Hosting | Docker containers: `api`, `web` (nginx), `db`, optional `litellm` |
 
 ---
 
@@ -50,7 +50,6 @@ docker compose --profile demo run --rm seed   # or: make seed
 
 * **Website:** http://localhost:8080
 * **API docs (OpenAPI):** http://localhost:8000/api/docs
-* **MinIO console:** http://localhost:9001 (login with `S3_ACCESS_KEY` / `S3_SECRET_KEY`; every file there is ciphertext)
 
 ### Sample data
 
@@ -79,10 +78,10 @@ In total: 10 owners, 15 encrypted records (14 published summaries, 1 draft) in t
 
 ## 2. Local development without Docker for the app
 
-Useful for hot reload. You still need PostgreSQL 16 (and MinIO, or use local disk storage).
+Useful for hot reload. You still need PostgreSQL 16.
 
 ```bash
-# 1) Database + MinIO only (or point DATABASE_URL at your own Postgres)
+# 1) Database only (or point DATABASE_URL at your own Postgres)
 cp .env.example .env && make secrets
 make dev-db
 
@@ -102,7 +101,7 @@ npm run dev                                               # http://localhost:517
 
 The API reads `../.env` and then `backend/.env`. Vite proxies `/api` to `http://localhost:8000`, so the site and API share an origin and the refresh cookie stays `SameSite=Strict`.
 
-**No MinIO?** Set `STORAGE_BACKEND=local` in `.env`; encrypted blobs go to `backend/.storage/`.
+Uploaded files are stored encrypted in `backend/.storage/` when running this way.
 
 ---
 
@@ -146,6 +145,7 @@ GitHub Actions (`.github/workflows/ci.yml`) runs lint, migrations up/down/up, al
 
 | Symptom | Fix |
 |---|---|
+| `pull access denied for minio/minio` | You have an old copy of the project. MinIO withdrew its public Docker images in September 2026; this version no longer uses MinIO. Use the latest zip and run `./setup-ubuntu.sh` again |
 | `Set JWT_SECRET in .env` when starting | Run `make secrets` (or `python scripts/make_secrets.py .env`) |
 | Port 5432 / 8000 / 8080 already in use | Stop the other service, or change the left side of the port in `docker-compose.yml` / `WEB_PORT` in `.env` |
 | `MASTER_KEY_B64 must decode to exactly 32 bytes` | Generate it with the script; do not edit it by hand |
@@ -188,13 +188,28 @@ GitHub Actions (`.github/workflows/ci.yml`) runs lint, migrations up/down/up, al
 
 ---
 
-## 6. Deploying to a server
+## 6. Project walkthrough site (GitHub Pages)
+
+`docs/index.html` is an interactive walkthrough of the project: a step-by-step journey with screenshots, a live negotiation simulator (with a "compromised AI model" switch to show the guardrails), a real in-browser encryption demo, a clickable architecture diagram, and the acceptance tests. It is a single self-contained file with no build step and no external libraries.
+
+To publish it:
+
+1. Push the repository to GitHub.
+2. Open **Settings → Pages**.
+3. Under **Build and deployment**, choose **Deploy from a branch**, branch **main**, folder **/docs**, then **Save**.
+4. After a minute it is live at `https://<your-username>.github.io/<repo-name>/`.
+
+The "Get the code" button links to your repository automatically. To preview locally: `python3 -m http.server -d docs 8099` and open http://localhost:8099.
+
+---
+
+## 7. Deploying to a server
 
 See **[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)** for a single-server setup with HTTPS, and the production checklist (KMS, managed Postgres, backups, secrets, scaling). Architecture and security design are in **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**.
 
 ---
 
-## 7. Open items from the SOW (`[confirm]`)
+## 8. Open items from the SOW (`[confirm]`)
 
 These are configuration choices, not code changes:
 

@@ -42,10 +42,18 @@ if [ ! -f .env ]; then
 fi
 python3 scripts/make_secrets.py .env | sed 's/^/  /'
 
-# Free ports check (8080 site, 8000 API, 5432 database, 9000/9001 file storage)
+# Older versions of this project used a MinIO container, whose images were withdrawn from
+# Docker Hub. Switch such .env files to the built-in encrypted file volume.
+if grep -qE '^S3_ENDPOINT_URL=http://(localhost|minio):9000' .env; then
+  sed -i -E 's#^STORAGE_BACKEND=.*#STORAGE_BACKEND=local#; s#^S3_ENDPOINT_URL=.*#S3_ENDPOINT_URL=#; s#^S3_ACCESS_KEY=dopminio$#S3_ACCESS_KEY=#; s#^S3_SECRET_KEY=dopminio-secret-123$#S3_SECRET_KEY=#' .env
+  ok "Updated .env to store encrypted files in a Docker volume (MinIO no longer needed)"
+fi
+$DOCKER rm -f dop-minio-1 >/dev/null 2>&1 || true
+
+# Free ports check (8080 site, 8000 API, 5432 database)
 LISTENING="$(ss -ltn 2>/dev/null | awk '{print $4}' || true)"
 OURS="$($DOCKER compose ps --format '{{.Ports}}' 2>/dev/null || true)"
-for port in 8080 8000 5432 9000 9001; do
+for port in 8080 8000 5432; do
   if grep -qE "[:.]${port}\$" <<<"$LISTENING"; then
     if ! grep -q ":${port}->" <<<"$OURS"; then
       echo "  ! Port ${port} is already used by another program."
@@ -54,7 +62,7 @@ for port in 8080 8000 5432 9000 9001; do
     fi
   fi
 done
-ok "Ports 8080, 8000, 5432, 9000, 9001 are free"
+ok "Ports 8080, 8000, 5432 are free"
 
 # ---------------------------------------------------------------- 3. Build and start
 say "Building and starting the app (first time takes 3-6 minutes)"
