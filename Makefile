@@ -47,8 +47,11 @@ dev-web: ## Run the website locally with hot reload on :5173
 test: ## Run backend tests (needs Postgres; creates dop_test)
 	cd backend && .venv/bin/pytest -q
 
-test-llm: ## Guardrail attacks against the REAL model via LiteLLM (run make up-ai first)
-	@set -a; . ./.env; set +a; cd backend && LIVE_LLM=1 LITELLM_BASE_URL=http://localhost:4000 \
+test-llm: ## Guardrail attacks against REAL Claude (needs ANTHROPIC_API_KEY in .env; costs a few cents)
+	@set -a; . ./.env; set +a; cd backend && LIVE_LLM=1 LIVE_PROVIDER=anthropic .venv/bin/pytest -q tests/live -s
+
+test-llm-litellm: ## Same attacks through the LiteLLM gateway (run make up-ai first)
+	@set -a; . ./.env; set +a; cd backend && LIVE_LLM=1 LIVE_PROVIDER=litellm LITELLM_BASE_URL=http://localhost:4000 \
 		LITELLM_API_KEY=$$LITELLM_MASTER_KEY .venv/bin/pytest -q tests/live -s
 
 inspect-at-rest: ## Acceptance 5 by hand: show what the DB and file storage hold (add words to search: W="61,250")

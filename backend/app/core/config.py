@@ -56,8 +56,13 @@ class Settings(BaseSettings):
     max_upload_mb: int = 15
 
     # --- AI negotiation agent -------------------------------------------------------
-    # "rules": deterministic negotiator, no LLM needed. "litellm": LLM via LiteLLM gateway.
-    ai_provider: Literal["rules", "litellm"] = "rules"
+    # "rules": deterministic negotiator, no LLM needed.
+    # "anthropic": Claude called directly (needs ANTHROPIC_API_KEY).
+    # "litellm": any model through the LiteLLM gateway.
+    ai_provider: Literal["rules", "anthropic", "litellm"] = "rules"
+    anthropic_api_key: str | None = None
+    anthropic_model: str = "claude-haiku-5-5"
+    anthropic_base_url: str = "https://api.anthropic.com"
     litellm_base_url: str = "http://localhost:4000"
     litellm_api_key: str = "sk-local-dev"
     litellm_model: str = "negotiator"
@@ -88,12 +93,18 @@ class Settings(BaseSettings):
         "s3_secret_key",
         "bootstrap_admin_email",
         "bootstrap_admin_password",
+        "anthropic_api_key",
         mode="before",
     )
     @classmethod
     def _empty_is_none(cls, v: object) -> object:
         # "KEY=" in an env file means "not set", not an empty string.
         return None if isinstance(v, str) and not v.strip() else v
+
+    @property
+    def ai_model(self) -> str | None:
+        """The model the agent uses, for logs and /api/readyz."""
+        return {"anthropic": self.anthropic_model, "litellm": self.litellm_model}.get(self.ai_provider)
 
     @property
     def is_production(self) -> bool:

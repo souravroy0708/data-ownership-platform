@@ -1,7 +1,8 @@
-"""LLM negotiator through a LiteLLM gateway (OpenAI-compatible API).
+"""LLM negotiator: Claude through the Anthropic Messages API, or any model through LiteLLM.
 
-The model can be changed in the gateway config without rebuilding this service.
-The model only *proposes*; guardrails.py decides what is allowed.
+AI_PROVIDER=anthropic calls Claude directly (ANTHROPIC_API_KEY, ANTHROPIC_MODEL).
+AI_PROVIDER=litellm calls the LiteLLM gateway (OpenAI-compatible), where the model is set in its config.
+Either way the model only *proposes*; guardrails.py decides what is allowed.
 """
 
 from __future__ import annotations
@@ -53,32 +54,86 @@ def _context_block(ctx: NegotiationContext) -> str:
     )
 
 
-async def decide(ctx: NegotiationContext) -> AgentDecision:
-    s = get_settings()
-    messages = [{"role": "system", "content": SYSTEM_PROMPT + "\n" + _context_block(ctx)}]
+class MissingApiKey(RuntimeError):
+    """AI_PROVIDER=anthropic but ANTHROPIC_API_KEY is empty."""
+
+
+ANTHROPIC_VERSION = "2023-06-01"
+
+
+def _turns(ctx: NegotiationContext) -> list[dict[str, str]]:
+    """The conversation as user/assistant turns (the system prompt goes separately)."""
+    turns: list[dict[str, str]] = []
     for turn in ctx.history[-20:]:
         role = "assistant" if turn.sender == "agent" else "user"
         prefix = "" if role == "assistant" else f"[{turn.sender}] "
-        messages.append({"role": role, "content": prefix + turn.body})
+        turns.append({"role": role, "content": prefix + turn.body})
     if ctx.message:
-        messages.append({"role": "user", "content": f"[requester] {ctx.message}"})
+        turns.append({"role": "user", "content": f"[requester] {ctx.message}"})
     else:
-        messages.append({"role": "user", "content": "[system] Open the negotiation with your first proposal."})
+        turns.append({"role": "user", "content": "[system] Open the negotiation with your first proposal."})
+    return turns
 
+
+def _alternating(turns: list[dict[str, str]]) -> list[dict[str, str]]:
+    """The Messages API needs turns that start with the user and alternate roles: merge neighbours."""
+    out: list[dict[str, str]] = []
+    for t in turns:
+        if out and out[-1]["role"] == t["role"]:
+            out[-1] = {"role": t["role"], "content": out[-1]["content"] + "\n" + t["content"]}
+        else:
+            out.append(dict(t))
+    if out and out[0]["role"] != "user":
+        out.insert(0, {"role": "user", "content": "[system] Negotiation history follows."})
+    return out
+
+
+async def decide(ctx: NegotiationContext) -> AgentDecision:
+    s = get_settings()
+    system = SYSTEM_PROMPT + "\n" + _context_block(ctx)
+    if s.ai_provider == "anthropic":
+        content = await _anthropic(system, _turns(ctx))
+    else:
+        content = await _litellm(system, _turns(ctx))
+    return parse_llm_output(content)
+
+
+async def _anthropic(system: str, turns: list[dict[str, str]]) -> str:
+    s = get_settings()
+    if not s.anthropic_api_key:
+        raise MissingApiKey("ANTHROPIC_API_KEY is not set")
+    async with httpx.AsyncClient(base_url=s.anthropic_base_url, timeout=s.ai_timeout_seconds) as client:
+        resp = await client.post(
+            "/v1/messages",
+            headers={"x-api-key": s.anthropic_api_key, "anthropic-version": ANTHROPIC_VERSION},
+            json={
+                "model": s.anthropic_model,
+                "max_tokens": 400,
+                "temperature": 0.2,
+                "system": system,
+                "messages": _alternating(turns),
+            },
+        )
+        resp.raise_for_status()
+    blocks = resp.json()["content"]
+    return "".join(b.get("text", "") for b in blocks if b.get("type") == "text")
+
+
+async def _litellm(system: str, turns: list[dict[str, str]]) -> str:
+    s = get_settings()
     async with httpx.AsyncClient(base_url=s.litellm_base_url, timeout=s.ai_timeout_seconds) as client:
         resp = await client.post(
             "/v1/chat/completions",
             headers={"Authorization": f"Bearer {s.litellm_api_key}"},
             json={
                 "model": s.litellm_model,
-                "messages": messages,
+                "messages": [{"role": "system", "content": system}, *turns],
                 "temperature": 0.2,
                 "response_format": {"type": "json_object"},
             },
         )
         resp.raise_for_status()
-    content = resp.json()["choices"][0]["message"]["content"]
-    return parse_llm_output(content)
+    return resp.json()["choices"][0]["message"]["content"]
 
 
 def parse_llm_output(content: str) -> AgentDecision:

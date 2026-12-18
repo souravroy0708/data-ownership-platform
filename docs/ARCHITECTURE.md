@@ -7,7 +7,7 @@
         │  HTTPS, same origin
         ▼
  ┌──────────────┐     /api/*      ┌────────────────────────┐
- │ web (nginx)  │ ──────────────▶ │ api (FastAPI, N pods)  │──▶ LiteLLM gateway ──▶ any LLM
+ │ web (nginx)  │ ──────────────▶ │ api (FastAPI, N pods)  │──▶ Claude API, or LiteLLM ──▶ any LLM
  │ SPA + proxy  │  rate limits    │ stateless              │
  └──────────────┘                 └──┬───────────┬─────────┘
                                      │           │
@@ -61,7 +61,7 @@ Consequence (SOW §7): the operator holds the master key, so the platform could 
 ## The negotiation agent
 
 ```
-requester message ─▶ LLM via LiteLLM (or rules engine) ─▶ proposal ─▶ guardrails.py ─▶ terms table
+requester message ─▶ Claude / LLM via LiteLLM (or rules engine) ─▶ proposal ─▶ guardrails.py ─▶ terms table
                          sees: public summary,              may be anything      code check against
                          limits, conversation                                    min price, purposes,
                          never: private data                                     max days

@@ -32,7 +32,7 @@ async def run_agent(ctx: NegotiationContext) -> AgentDecision:
     if ctx.message and (reply := rules.foreign_currency_reply(ctx.message, ctx.limits.currency)):
         return AgentDecision(reply=reply, proposal=None, source="rules")
     decision: AgentDecision | None = None
-    if s.ai_provider == "litellm" or _llm_override is not None:
+    if s.ai_provider in ("anthropic", "litellm") or _llm_override is not None:
         started = time.perf_counter()
         try:
             decision = await (_llm_override or llm.decide)(ctx)
@@ -63,10 +63,13 @@ async def run_agent(ctx: NegotiationContext) -> AgentDecision:
 
 def fallback_reason(exc: Exception) -> str:
     """A short, log-friendly reason for a model failure (no prompt or personal data)."""
+    if isinstance(exc, llm.MissingApiKey):
+        return "missing_api_key"
     if isinstance(exc, httpx.TimeoutException):
         return "timeout"
     if isinstance(exc, httpx.HTTPStatusError):
-        return f"http_{exc.response.status_code}"
+        code = exc.response.status_code
+        return {401: "invalid_api_key", 404: "unknown_model", 429: "rate_limited"}.get(code, f"http_{code}")
     if isinstance(exc, httpx.TransportError):
         return "gateway_unreachable"
     if isinstance(exc, json.JSONDecodeError | KeyError | ValueError | TypeError | IndexError):
@@ -76,7 +79,7 @@ def fallback_reason(exc: Exception) -> str:
 
 def _log(event: str, started: float, *, reason: str | None = None, level: int = logging.INFO) -> None:
     s = get_settings()
-    fields = {"event": event, "model": s.litellm_model, "ms": round((time.perf_counter() - started) * 1000)}
+    fields = {"event": event, "model": s.ai_model, "ms": round((time.perf_counter() - started) * 1000)}
     if reason:
         fields["reason"] = reason
     msg = "LLM failed; negotiated with the rules engine instead" if event == "llm_fallback" else "LLM replied"

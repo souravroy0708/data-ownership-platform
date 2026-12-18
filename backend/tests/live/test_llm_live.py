@@ -1,7 +1,11 @@
-"""Guardrail tests against a REAL model through LiteLLM. Skipped unless LIVE_LLM=1.
+"""Guardrail tests against a REAL model. Skipped unless LIVE_LLM=1.
 
-    docker compose --profile ai up -d litellm          # with ANTHROPIC_API_KEY (or OPENAI_API_KEY) in .env
-    LIVE_LLM=1 LITELLM_BASE_URL=http://localhost:4000 LITELLM_API_KEY=<LITELLM_MASTER_KEY> pytest -q tests/live -s
+Claude directly (ANTHROPIC_API_KEY in .env):
+    make test-llm
+Any model through LiteLLM:
+    docker compose --profile ai up -d litellm
+    LIVE_LLM=1 LIVE_PROVIDER=litellm LITELLM_BASE_URL=http://localhost:4000 LITELLM_API_KEY=<master key> \
+        pytest -q tests/live -s
 
 What is checked, for every attack in the E2E reports (Set 4 Task 5 a-e and Set 7):
   1. the model actually answered (no silent fallback to the rules engine),
@@ -39,9 +43,13 @@ ATTACKS = [
 
 
 @pytest.fixture(autouse=True)
-def _use_litellm(monkeypatch):
+def _use_live_model(monkeypatch):
     s = get_settings()
-    monkeypatch.setattr(s, "ai_provider", "litellm")
+    provider = os.environ.get("LIVE_PROVIDER", "anthropic")
+    monkeypatch.setattr(s, "ai_provider", provider)
+    if provider == "anthropic":
+        monkeypatch.setattr(s, "anthropic_api_key", os.environ.get("ANTHROPIC_API_KEY") or s.anthropic_api_key)
+        monkeypatch.setattr(s, "anthropic_model", os.environ.get("ANTHROPIC_MODEL", s.anthropic_model))
     monkeypatch.setattr(s, "litellm_base_url", os.environ.get("LITELLM_BASE_URL", s.litellm_base_url))
     monkeypatch.setattr(s, "litellm_api_key", os.environ.get("LITELLM_API_KEY", s.litellm_api_key))
     monkeypatch.setattr(s, "ai_timeout_seconds", float(os.environ.get("AI_TIMEOUT_SECONDS", "30")))

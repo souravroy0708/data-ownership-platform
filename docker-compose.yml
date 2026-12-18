@@ -22,6 +22,9 @@ x-api-env: &api-env
   S3_SECRET_KEY: ${S3_SECRET_KEY:-}
   S3_REGION: ${S3_REGION:-eu-west-2}
   AI_PROVIDER: ${AI_PROVIDER:-rules}
+  ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+  ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-claude-haiku-5-5}
+  AI_TIMEOUT_SECONDS: ${AI_TIMEOUT_SECONDS:-20}
   LITELLM_BASE_URL: http://litellm:4000
   LITELLM_API_KEY: ${LITELLM_MASTER_KEY:-sk-local-dev-change-me}
   CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8080}

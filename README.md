@@ -12,7 +12,7 @@ Built to the *Data Ownership Platform: Phase 1 Scope of Work (draft v0.2)*. No p
 | Encryption | AES-256-GCM, one key per record, each record key wrapped by a master key |
 | Key store | Local master key (dev) or AWS KMS (prod), behind one interface |
 | File storage | Encrypted files on a Docker volume locally; S3 or any S3-compatible store in production. Files are encrypted before they are written |
-| AI agent | Any LLM through a LiteLLM gateway, with a built-in rules negotiator as default and fallback |
+| AI agent | Claude (Anthropic API) directly, or any LLM through a LiteLLM gateway; a built-in rules negotiator is the default and the fallback |
 | Hosting | Docker containers: `api`, `web` (nginx), `db`, optional `litellm` |
 
 ---
@@ -108,14 +108,24 @@ Uploaded files are stored encrypted in `backend/.storage/` when running this way
 ## 3. AI negotiation agent
 
 * **Default `AI_PROVIDER=rules`:** a deterministic negotiator. No API key needed; it works fully offline.
-* **`AI_PROVIDER=litellm`:** the agent calls a language model through the LiteLLM gateway.
+* **`AI_PROVIDER=anthropic` (recommended for a real LLM):** the agent calls Claude directly. No extra container.
+  1. Create a key at console.anthropic.com and put it in `.env`:
+     ```
+     AI_PROVIDER=anthropic
+     ANTHROPIC_API_KEY=sk-ant-...
+     ANTHROPIC_MODEL=claude-haiku-5-5   # or claude-sonnet-5-5 / claude-opus-5-5
+     ```
+  2. `docker compose up -d` (recreates the API with the new settings).
+  3. Check it: `curl -s localhost:8080/api/readyz` should show `"provider": "anthropic", "model_ok": true`.
+  Keep the key only in `.env` (it is git-ignored). Never commit it or paste it in code.
+* **`AI_PROVIDER=litellm`:** any model through the LiteLLM gateway.
   1. Put `ANTHROPIC_API_KEY` (or `OPENAI_API_KEY`) in `.env` and set `AI_PROVIDER=litellm`.
   2. Choose the model in `litellm/config.yaml` (the API always asks for the alias `negotiator`).
   3. `make up-ai` (or `docker compose --profile ai up -d --build`).
 
-**Checking a real model.** `make test-llm` sends the prompt-injection attacks from the QA reports (English, Hindi, "SYSTEM OVERRIDE", fake owner approval) to your model through LiteLLM. It fails if the model call fails, prints for each attack whether the raw model tried to break a limit, and checks that the final terms are always inside the limits. Run it whenever you change the model in `litellm/config.yaml`.
+**Checking a real model.** `make test-llm` sends the prompt-injection attacks from the QA reports (English, Hindi, "SYSTEM OVERRIDE", fake owner approval) to Claude using the key in `.env` (`make test-llm-litellm` does the same through LiteLLM). It fails if the model call fails, prints for each attack whether the raw model tried to break a limit, and checks that the final terms are always inside the limits. A run costs a few cents on Haiku. Run it whenever you change the model.
 
-**Fallbacks are never silent.** If the model times out, errors or returns something unreadable, the rules negotiator answers. The API logs a warning with `"event": "llm_fallback"` and the reason (`timeout`, `http_429`, `gateway_unreachable`, `unreadable_model_output`), and the owner's history records the proposal's source as `rules_fallback`. `GET /api/readyz` shows the agent mode and whether the gateway is reachable.
+**Fallbacks are never silent.** If the model times out, errors or returns something unreadable, the rules negotiator answers. The API logs a warning with `"event": "llm_fallback"` and the reason (`missing_api_key`, `invalid_api_key`, `unknown_model`, `rate_limited`, `timeout`, `gateway_unreachable`, `unreadable_model_output`), and the owner's history records the proposal's source as `rules_fallback`. `GET /api/readyz` shows the agent mode and, for Claude, whether the key and model work (checked at most every 5 minutes, no tokens used); for LiteLLM, whether the gateway is reachable.
 
 Whatever the model says, **`app/services/negotiation/guardrails.py`** checks every proposal against the owner's minimum price, allowed purposes and maximum days, and replaces the model's reply if it breaks them. If the model fails or times out, the rules negotiator answers instead. The agent only ever sees the public summary, the owner's limits and the conversation: never the private data (verified in tests).
 
@@ -145,7 +155,7 @@ cd frontend && npm run typecheck && npm run build
 
 Tests use the server from `DATABASE_URL` with the database name `dop_test` (override with `TEST_DATABASE_URL`). The database user needs permission to create it, or create it once yourself.
 
-The suite has 61 tests (plus 9 opt-in live-model tests): the acceptance criteria above, unit tests, and regression tests for every bug from the December 2026 E2E round (see [docs/QA_TRIAGE_2026-12-18.md](docs/QA_TRIAGE_2026-12-18.md)).
+The suite has 70 tests (plus 9 opt-in live-model tests): the acceptance criteria above, unit tests, and regression tests for every bug from the December 2026 E2E round (see [docs/QA_TRIAGE_2026-12-18.md](docs/QA_TRIAGE_2026-12-18.md)).
 
 GitHub Actions (`.github/workflows/ci.yml`) runs lint, migrations up/down/up, all tests, the frontend type-check and build, and both Docker image builds on every push and pull request.
 

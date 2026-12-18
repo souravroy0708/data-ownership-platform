@@ -85,6 +85,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     ai = {"ai": s.ai_provider}
     if s.ai_provider == "litellm":
         ai |= {"model": s.litellm_model, "gateway": s.litellm_base_url}
+    elif s.ai_provider == "anthropic":
+        ai |= {"model": s.anthropic_model, "api_key_set": bool(s.anthropic_api_key)}
     log.info("started", extra={"extra_fields": {"env": s.environment, **ai}})
     yield
     if task:
