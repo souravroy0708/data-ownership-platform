@@ -1,0 +1,86 @@
+"""Application settings, loaded from environment variables (12-factor)."""
+
+from __future__ import annotations
+
+from functools import lru_cache
+from typing import Literal
+
+from pydantic import Field, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=("../.env", ".env"), env_file_encoding="utf-8", extra="ignore")
+
+    # --- App ---------------------------------------------------------------
+    app_name: str = "Data Ownership Platform"
+    environment: Literal["local", "test", "staging", "production"] = "local"
+    debug: bool = False
+    api_prefix: str = "/api/v1"
+    cors_origins: list[str] = Field(default_factory=lambda: ["http://localhost:5173"])
+    log_level: str = "INFO"
+
+    # --- Database ------------------------------------------------------------
+    database_url: str = "postgresql+asyncpg://dop:dop@localhost:5432/dop"
+    db_pool_size: int = 10
+    db_max_overflow: int = 20
+    db_echo: bool = False
+
+    # --- Auth ----------------------------------------------------------------
+    jwt_secret: str = "change-me-in-production-please-use-64-random-chars-xxxxxxxxxxxx"
+    jwt_algorithm: str = "HS256"
+    access_token_minutes: int = 15
+    refresh_token_days: int = 7
+    refresh_cookie_name: str = "dop_refresh"
+    cookie_secure: bool = False
+
+    # --- Encryption / key store ------------------------------------------------
+    # "local": master key from MASTER_KEY_B64 (dev). "aws_kms": AWS KMS key (prod).
+    key_store: Literal["local", "aws_kms"] = "local"
+    master_key_b64: str = ""  # 32 random bytes, base64. Generate: python scripts/gen_key.py
+    master_key_id: str = "local-v1"
+    aws_kms_key_id: str = ""
+    aws_region: str = "eu-west-2"
+
+    # --- File storage ------------------------------------------------------------
+    storage_backend: Literal["local", "s3"] = "local"
+    local_storage_path: str = "./.storage"
+    s3_endpoint_url: str | None = None
+    s3_bucket: str = "dop-vault"
+    s3_access_key: str | None = None
+    s3_secret_key: str | None = None
+    s3_region: str = "us-east-1"
+    max_upload_mb: int = 15
+
+    # --- AI negotiation agent -------------------------------------------------------
+    # "rules": deterministic negotiator, no LLM needed. "litellm": LLM via LiteLLM gateway.
+    ai_provider: Literal["rules", "litellm"] = "rules"
+    litellm_base_url: str = "http://localhost:4000"
+    litellm_api_key: str = "sk-local-dev"
+    litellm_model: str = "negotiator"
+    ai_timeout_seconds: float = 20.0
+    currency: str = "GBP"
+
+    # --- Business rules -----------------------------------------------------------
+    request_ttl_days: int = 7  # requests not decided in this time expire
+    expiry_sweep_seconds: int = 60
+
+    # --- Bootstrap admin (created on startup if set) -------------------------------
+    bootstrap_admin_email: str | None = None
+    bootstrap_admin_password: str | None = None
+
+    @field_validator("cors_origins", mode="before")
+    @classmethod
+    def _split_origins(cls, v: object) -> object:
+        if isinstance(v, str) and not v.startswith("["):
+            return [o.strip() for o in v.split(",") if o.strip()]
+        return v
+
+    @property
+    def is_production(self) -> bool:
+        return self.environment == "production"
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

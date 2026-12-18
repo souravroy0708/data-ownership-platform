@@ -1,0 +1,10 @@
+{
+  "name": "Data Ownership Platform",
+  "short_name": "Data Platform",
+  "description": "Store your data encrypted and share it only when you agree.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f5f7fb",
+  "theme_color": "#1b2559",
+  "icons": [{ "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}

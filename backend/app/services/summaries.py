@@ -1,0 +1,155 @@
+"""Public summaries: fixed fields per category, owner preview and approval."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from typing import Any
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.errors import ValidationFailed
+from app.domain.catalog import COUNTRIES, SUMMARY_FIELDS, Category
+from app.models.user import User
+from app.models.vault import Record, Summary, SummaryStatus
+from app.schemas.vault import SummaryIn, SummaryOut, SummaryPreview
+from app.services.audit import Ev, log_event
+from app.services.privacy import find_problems
+
+
+def normalise(category: str, data: SummaryIn) -> tuple[dict[str, Any], list[str]]:
+    problems: list[str] = []
+    spec = {f["key"]: f for f in SUMMARY_FIELDS[Category(category)]}
+    clean: dict[str, Any] = {}
+    for key, value in data.fields.items():
+        if key not in spec:
+            problems.append(f"Unknown summary field '{key}'")
+            continue
+        if value in (None, ""):
+            continue
+        f = spec[key]
+        if f["type"] == "number":
+            try:
+                n = int(float(value))
+            except (TypeError, ValueError):
+                problems.append(f"{f['label']} must be a whole number")
+                continue
+            if not 0 < n <= 60:
+                problems.append(f"{f['label']} must be between 1 and 60")
+                continue
+            clean[key] = n
+        elif f["type"] == "select":
+            if value not in f["options"]:
+                problems.append(f"{f['label']} must be one of the listed options")
+                continue
+            clean[key] = value
+        else:
+            text = str(value).strip()
+            if len(text) > 40:
+                problems.append(f"{f['label']} must be 40 characters or fewer")
+                continue
+            clean[key] = text
+    if data.country not in COUNTRIES:
+        problems.append("Choose a country from the list")
+    return clean, problems
+
+
+def build_text(category: str, title: str, country: str, fields: dict[str, Any]) -> str:
+    parts = [title.strip()]
+    years = fields.get("years")
+    if years:
+        parts.append(f"{years} year{'s' if years != 1 else ''}")
+    if category == Category.professional and fields.get("seniority"):
+        parts.append(f"{fields['seniority'].lower()} level")
+    if category == Category.education:
+        if fields.get("level"):
+            parts.append(fields["level"].lower())
+        if fields.get("field"):
+            parts.append(fields["field"])
+    if fields.get("industry"):
+        parts.append(f"{fields['industry'].lower()} industry")
+    parts.append(country)
+    return ", ".join(parts)
+
+
+def preview(owner: User, record: Record, data: SummaryIn) -> SummaryPreview:
+    fields, problems = normalise(record.category, data)
+    text = build_text(record.category, data.title, data.country, fields)
+    problems += find_problems(text, owner.display_name)
+    return SummaryPreview(text=text, ok=not problems, problems=problems)
+
+
+async def save_draft(db: AsyncSession, owner: User, record: Record, data: SummaryIn) -> Summary:
+    result = preview(owner, record, data)
+    if not result.ok:
+        raise ValidationFailed(" ".join(result.problems))
+    fields, _ = normalise(record.category, data)
+    s = record.summary
+    if s is None:
+        s = Summary(record_id=record.id, owner_id=owner.id, category=record.category)
+        db.add(s)
+        record.summary = s
+    if s.status == SummaryStatus.removed:
+        raise ValidationFailed("An administrator removed this summary. Contact support to restore it.")
+    s.title = data.title.strip()
+    s.country = data.country
+    s.industry = fields.get("industry")
+    s.years = fields.get("years")
+    s.fields = fields
+    s.text = result.text
+    s.status = SummaryStatus.draft  # any edit needs a fresh approval before it is public
+    s.published_at = None
+    await db.flush()
+    return s
+
+
+async def publish(db: AsyncSession, owner: User, s: Summary) -> Summary:
+    if s.status == SummaryStatus.removed:
+        raise ValidationFailed("An administrator removed this summary.")
+    problems = find_problems(s.text, owner.display_name)
+    if problems:
+        raise ValidationFailed(" ".join(problems))
+    s.status = SummaryStatus.published
+    s.published_at = datetime.now(UTC)
+    await log_event(
+        db,
+        owner_id=owner.id,
+        actor_id=owner.id,
+        actor_label="You",
+        event_type=Ev.SUMMARY_PUBLISHED,
+        detail=f"You published “{s.text}”",
+        record_id=s.record_id,
+    )
+    return s
+
+
+async def unpublish(db: AsyncSession, owner: User, s: Summary) -> Summary:
+    if s.status == SummaryStatus.published:
+        s.status = SummaryStatus.draft
+        s.published_at = None
+        await log_event(
+            db,
+            owner_id=owner.id,
+            actor_id=owner.id,
+            actor_label="You",
+            event_type=Ev.SUMMARY_UNPUBLISHED,
+            detail=f"You unpublished “{s.text}”",
+            record_id=s.record_id,
+        )
+    return s
+
+
+def to_out(s: Summary) -> SummaryOut:
+    return SummaryOut(
+        id=s.id,
+        record_id=s.record_id,
+        category=s.category,
+        title=s.title,
+        country=s.country,
+        industry=s.industry,
+        years=s.years,
+        fields=s.fields or {},
+        text=s.text,
+        status=s.status,
+        published_at=s.published_at,
+        removed_reason=s.removed_reason,
+    )

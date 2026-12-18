@@ -1,0 +1,25 @@
+# LiteLLM gateway: the API asks for model "negotiator"; map it to any provider here.
+# Change the model without rebuilding the API. Keys come from environment variables.
+model_list:
+  - model_name: negotiator
+    litellm_params:
+      model: anthropic/claude-haiku-5-5
+      api_key: os.environ/ANTHROPIC_API_KEY
+  # Alternatives (uncomment one and comment the block above):
+  # - model_name: negotiator
+  #   litellm_params:
+  #     model: openai/gpt-4o-mini
+  #     api_key: os.environ/OPENAI_API_KEY
+  # - model_name: negotiator
+  #   litellm_params:
+  #     model: azure/<deployment>
+  #     api_base: os.environ/AZURE_API_BASE
+  #     api_key: os.environ/AZURE_API_KEY
+
+litellm_settings:
+  drop_params: true
+  request_timeout: 20
+  num_retries: 1
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY
